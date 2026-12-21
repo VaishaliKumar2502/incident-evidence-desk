@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=70.0.0"]
+build-backend = "setuptools.backends._legacy:_Backend"
+
+[project]
+name = "incident-evidence-desk"
+version = "0.1.0"
+dependencies = [
+    "fastapi>=0.115.0",
+    "pydantic>=2.7.0",
+]
+
+[project.scripts]
+incident-desk = "src.main:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
