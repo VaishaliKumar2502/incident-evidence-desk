@@ -203,150 +203,475 @@ def ask(body: AskBody) -> JSONResponse:
 
 
 DEMO_HTML = r"""<!doctype html>
-<html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
-<title>Incident Evidence Desk - Phase 1 Demo</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Incident Evidence Desk</title>
 <style>
-body{font-family:system-ui,Arial,sans-serif;margin:20px;line-height:1.35;background:#fafafa;color:#111}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.card{background:#fff;border:1px solid #ddd;border-radius:8px;padding:14px}
-label{display:block;font-size:12px;margin-top:8px;color:#333}
-input,select,textarea{width:100%;padding:8px;margin-top:4px;border:1px solid #bbb;border-radius:6px;box-sizing:border-box}
-textarea{min-height:72px}
-button{margin-top:10px;padding:10px 14px;border:0;border-radius:6px;background:#1f5eff;color:#fff;cursor:pointer}
-small{color:#555}
-pre{white-space:pre-wrap;word-break:break-word;background:#f6f6f6;padding:10px;border-radius:6px}
-.pill{display:inline-block;padding:2px 8px;border-radius:999px;background:#eee;font-size:12px;margin-right:6px}
-.kv{font-size:13px}
-ul{padding-left:18px}
-.warn{color:#8a4b00}
+:root{--ink:#18212f;--muted:#5b6b80;--line:#d9e0e8;--bg:#f4f6f8;--card:#fff;--accent:#1f5eff}
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,Segoe UI,Arial,sans-serif;margin:0;background:var(--bg);color:var(--ink);line-height:1.45}
+.wrap{max-width:1120px;margin:0 auto;padding:24px}
+header{margin-bottom:18px}
+h1{font-size:26px;margin:0 0 4px}
+.subtitle{margin:0;color:var(--muted);font-size:14px;max-width:860px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:16px;align-items:start}
+.stack{display:flex;flex-direction:column;gap:16px}
+@media(max-width:850px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;box-shadow:0 1px 2px rgba(20,35,55,.04)}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:#4b5b70;margin:0 0 12px}
+label{display:block;font-size:12px;font-weight:600;color:#36465b;margin:10px 0 4px}
+input,select,textarea{width:100%;padding:9px 10px;border:1px solid #b9c4d2;border-radius:6px;font:inherit;background:#fff;color:inherit}
+textarea{min-height:84px;resize:vertical}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}
+@media(max-width:520px){.grid2{grid-template-columns:1fr}}
+button.primary{margin-top:14px;padding:10px 14px;border:0;border-radius:7px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer}
+button.primary:disabled{opacity:.6;cursor:wait}
+.hint{font-size:12px;color:var(--muted)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700}
+.badge.neutral{background:#edf1f6;color:#39485c}
+.badge.ok{background:#e4f5ea;color:#126436}
+.badge.warn{background:#fff2d5;color:#784b00}
+.badge.bad{background:#fde8e8;color:#9d1c1c}
+.answer-sentence{font-size:17px;font-weight:500;margin:8px 0 10px}
+.claim{border-top:1px solid #e7ecf2;padding-top:12px;margin-top:12px}
+.claim:first-child{border-top:0;padding-top:0;margin-top:0}
+.claim-meta{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:4px}
+.citations{list-style:none;padding:0;margin:8px 0 0;display:flex;flex-direction:column;gap:6px}
+.citation-btn{display:inline-block;width:fit-content;text-align:left;border:1px solid #c9d7ea;border-radius:6px;background:#f4f8ff;color:#173d70;padding:5px 8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;cursor:pointer}
+.citation-btn:hover{background:#e8f1ff}
+.evidence-box{margin-top:12px;padding:12px;border:1px solid #c9dcf5;border-radius:8px;background:#f7fbff;display:none}
+.evidence-label{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#244b78;margin-bottom:6px;word-break:break-word}
+.span-text{white-space:pre-wrap;word-break:break-word}
+.empty-state{padding:14px;border:1px dashed #c9d3df;border-radius:8px;color:#526174;background:#fafcff}
+.error{background:#fff5f5;border:1px solid #f0b8b8;color:#8d1f1f;border-radius:8px;padding:12px;margin-top:12px;display:none}
+.error strong{display:block;margin-bottom:4px}
+details.card{margin-top:16px}
+summary{cursor:pointer;font-weight:600}
+pre{white-space:pre-wrap;word-break:break-word;background:#f6f8fa;padding:12px;border-radius:8px;font-size:12px;max-height:280px;overflow:auto}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px}
+.kpi{border:1px solid #e1e7ef;border-radius:8px;padding:10px}
+.kpi-label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.kpi-value{font-size:19px;font-weight:700;margin-top:2px}
+.event-list{list-style:none;padding:0;margin:8px 0 0;display:flex;flex-direction:column;gap:8px}
+.event-item{border:1px solid #e1e7ef;border-radius:8px;padding:10px;font-size:13px}
+.pill{display:inline-block;padding:1px 7px;border-radius:999px;background:#eef2f7;font-size:11px;margin:2px 4px 2px 0}
 </style></head><body>
-<h2>Incident Evidence Desk (Phase 1 demo)</h2>
-<p><small>Read-only evidence assistant. <b>Demo persona is simulated</b> (not authentication). Incident context is user-supplied/selected and not authenticated. No action execution endpoint.</small></p>
-<div class="grid">
-  <div class="card">
-    <h3>Ask</h3>
-    <label>Question (free text)</label>
-    <textarea id="question">Who owned checkout at the incident time?</textarea>
-    <label>Service (optional, visible)</label>
-    <input id="service_id" value="checkout" />
-    <label>Incident/event time (optional, timezone-explicit ISO-8601)</label>
-    <input id="event_time" value="2026-03-01T02:14:00Z" />
-    <label>Incident ID (optional)</label>
-    <input id="incident_id" value="INC-104" />
-    <label>Action time (optional, for approval checks)</label>
-    <input id="action_time" value="2026-03-01T03:10:00Z" />
-    <label>Time view</label>
-    <select id="time_view"><option value="latest_available">latest_available (default)</option><option value="as_known_at_T">as_known_at_T</option></select>
-    <label>Demo persona (simulated, not auth)</label>
-    <select id="demo_persona"><option value="on_call_engineer">on_call_engineer</option><option value="discover_only_engineer">discover_only_engineer</option><option value="public">public/no_discover</option></select>
-    <button id="askBtn" onclick="ask()">Send fresh /ask request</button>
-    <p class="kv"><span class="pill">Current snapshot/time view: <span id="snapshotLabel">latest_available_authoritative_snapshot</span></span></p>
-    <p class="kv">Request ID: <code id="requestId">-</code></p>
-    <p class="kv warn">Raw question text is not logged by telemetry; diagnostics are access-filtered.</p>
+<div class="wrap">
+  <header>
+    <h1>Incident Evidence Desk</h1>
+    <p class="subtitle">Read-only evidence assistant for on-call engineers. Demo persona is simulated, not authentication; incident context is supplied by you.</p>
+  </header>
+
+  <div class="grid">
+    <section class="card">
+      <h2>Ask</h2>
+      <label for="question">Question</label>
+      <textarea id="question">Who owned checkout at the incident time?</textarea>
+      <div class="grid2">
+        <div><label for="service_id">Service</label><input id="service_id" value="checkout"></div>
+        <div><label for="event_time">Incident time (UTC ISO-8601)</label><input id="event_time" value="2026-03-01T02:14:00Z"></div>
+        <div><label for="incident_id">Incident ID</label><input id="incident_id" value="INC-104"></div>
+        <div><label for="action_time">Action time (UTC ISO-8601)</label><input id="action_time" value="2026-03-01T03:10:00Z"></div>
+        <div><label for="time_view">Time view</label><select id="time_view"><option value="latest_available">latest_available (default)</option><option value="as_known_at_T">as_known_at_T</option></select></div>
+        <div><label for="demo_persona">Demo persona (simulated)</label><select id="demo_persona"><option value="on_call_engineer">on_call_engineer</option><option value="discover_only_engineer">discover_only_engineer</option><option value="public">public/no_discover</option></select></div>
+      </div>
+      <button class="primary" id="askBtn" type="button">Send fresh /ask request</button>
+      <p class="hint">Read-only: no action is executed. Raw question text is not logged in telemetry.</p>
+      <p class="hint" id="snapshotLine">No request yet.</p>
+    </section>
+
+    <div class="stack">
+      <section class="card" aria-live="polite">
+        <div class="row" style="justify-content:space-between">
+          <h2 style="margin:0">Answer</h2>
+          <span id="outcome" class="badge neutral">No request yet</span>
+        </div>
+        <p class="hint" style="margin:6px 0 12px">Request ID: <code id="requestId">-</code></p>
+        <div id="answerEmpty" class="empty-state">Ask a question to see a short answer with precise, permitted citations.</div>
+        <div id="claims"></div>
+        <div id="unresolved"></div>
+        <div id="errorBox" class="error" role="alert"></div>
+      </section>
+
+      <section class="card">
+        <h2>Evidence inspector</h2>
+        <p class="hint" id="evidenceHint">Select a citation in the answer to inspect the exact evidence your selected persona may see.</p>
+        <div id="evidenceEmpty" class="empty-state">No evidence selected.</div>
+        <div id="citation-detail" class="evidence-box"></div>
+      </section>
+    </div>
   </div>
-  <div class="card">
-    <h3>Answer</h3>
-    <div id="outcome" class="pill">no request yet</div>
-    <div id="claims"></div>
-    <h4>How this answer was reached</h4>
-    <div id="citation-detail" class="card" style="display:none;background:#f3f8ff;margin-bottom:8px"></div>
-    <pre id="diagnostics">No diagnostics yet.</pre>
+
+  <div class="grid" style="margin-top:16px">
+    <details class="card">
+      <summary>How this answer was reached</summary>
+      <pre id="diagnostics">No diagnostics yet.</pre>
+    </details>
+
+    <section class="card">
+      <h2>Dashboard</h2>
+      <p class="hint" id="dashboardScope">Loading metrics for the selected persona...</p>
+      <div id="dashboard"></div>
+    </section>
   </div>
 </div>
-<div class="card" style="margin-top:16px">
-  <h3>Integrated dashboard (in-memory, since process start)</h3>
-  <p><small>Bounded local telemetry only. Not persistent, not cross-worker. Shows counts/outcomes/durations and recent access-filtered events.</small></p>
-  <button onclick="loadMetrics()">Refresh dashboard</button>
-  <pre id="metrics">Loading...</pre>
-</div>
+
 <script>
-async function ask(){
-  const body = {
-    question: document.getElementById('question').value,
-    service_id: document.getElementById('service_id').value || null,
-    event_time: document.getElementById('event_time').value || null,
-    incident_id: document.getElementById('incident_id').value || null,
-    action_time: document.getElementById('action_time').value || null,
-    time_view: document.getElementById('time_view').value || null,
-    demo_persona: document.getElementById('demo_persona').value || null
-  };
-  const r = await fetch('/ask', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
-  const data = await r.json();
-  render(data, r.status);
-  await loadMetrics();
+const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const $ = (id) => document.getElementById(id);
+
+function readableUtc(value) {
+  if (!value) return 'unknown time';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear() + ', ' + hh + ':' + mm + ' UTC';
 }
-function render(data, status){
-  document.getElementById('outcome').textContent = (data.outcome || 'ERROR') + ' (HTTP ' + status + ')';
-  document.getElementById('requestId').textContent = data.request_id || '-';
-  const snap = (data.basis && (data.basis.as_known_at || data.basis.snapshot_at)) || 'n/a';
-  document.getElementById('snapshotLabel').textContent = (data.basis && data.basis.time_view ? data.basis.time_view + ' / ' : '') + snap;
-  const claims = data.claims || [];
-  const claimsRoot = document.getElementById('claims');
-  claimsRoot.replaceChildren();
-  for (const c of claims){
-    const ul = document.createElement('ul');
-    for (const cit of (c.citations||[])){
-      const label = `${cit.source_id}@${cit.version_id}#${cit.span_id}`;
-      const li = document.createElement('li');
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'citation-btn';
-      btn.style.cssText = 'background:#eee;color:#111;padding:4px 8px';
-      btn.textContent = label;  // citation text never embedded in inline JS/HTML
-      btn.addEventListener('click', () => showCitation(label, cit));
-      li.appendChild(btn);
-      ul.appendChild(li);
-    }
-    if (!(c.citations||[]).length){
-      const li = document.createElement('li');
-      const em = document.createElement('em');
-      em.textContent = 'No visible citations';
-      li.appendChild(em);
-      ul.appendChild(li);
-    }
-    const wrap = document.createElement('div');
-    wrap.style.cssText = 'border-top:1px solid #eee;padding-top:8px;margin-top:8px';
-    const head = document.createElement('div');
-    const tPill = document.createElement('span'); tPill.className='pill'; tPill.textContent = c.claim_type;
-    const sPill = document.createElement('span'); sPill.className='pill'; sPill.textContent = c.status;
-    head.appendChild(tPill); head.appendChild(sPill);
-    const txt = document.createElement('div'); txt.textContent = c.text;
-    const nxt = document.createElement('div'); nxt.className='kv';
-    const nb = document.createElement('b'); nb.textContent = 'Safe next step context: ';
-    nxt.appendChild(nb); nxt.appendChild(document.createTextNode(data.safe_next_step || ''));
-    const cap = document.createElement('div'); cap.className='kv';
-    const cb = document.createElement('b'); cb.textContent = 'Citations (exact, permitted):';
-    cap.appendChild(cb);
-    wrap.appendChild(head); wrap.appendChild(txt); wrap.appendChild(nxt); wrap.appendChild(cap); wrap.appendChild(ul);
-    claimsRoot.appendChild(wrap);
-  }
-  if ((data.unresolved||[]).length){
-    const h = document.createElement('h4'); h.textContent = 'Unresolved / needs clarification';
-    const pre = document.createElement('pre'); pre.textContent = JSON.stringify(data.unresolved, null, 2);
-    claimsRoot.appendChild(h); claimsRoot.appendChild(pre);
-  }
-  document.getElementById('diagnostics').textContent = JSON.stringify({request_id:data.request_id, basis:data.basis, diagnostics:data.diagnostics, safe_next_step:data.safe_next_step}, null, 2);
+
+function setBadge(text, cls) {
+  const badge = $('outcome');
+  badge.textContent = text;
+  badge.className = 'badge ' + (cls || 'neutral');
 }
-function showCitation(label, cit){
-  const box = document.getElementById('citation-detail');
+
+function clearCitation(message) {
+  const box = $('citation-detail');
+  box.replaceChildren();
+  box.style.display = 'none';
+  $('evidenceEmpty').style.display = 'block';
+  $('evidenceEmpty').textContent = message || 'No evidence selected.';
+  $('evidenceHint').textContent = 'Select a citation in the answer to inspect the exact evidence your selected persona may see.';
+}
+
+function resetAnswer(message) {
+  setBadge('No request yet', 'neutral');
+  $('requestId').textContent = '-';
+  $('claims').replaceChildren();
+  $('unresolved').replaceChildren();
+  const err = $('errorBox');
+  err.replaceChildren();
+  err.style.display = 'none';
+  $('snapshotLine').textContent = 'No request yet.';
+  $('diagnostics').textContent = 'No diagnostics yet.';
+  const empty = $('answerEmpty');
+  empty.style.display = 'block';
+  empty.textContent = message || 'Ask a question to see a short answer with precise, permitted citations.';
+  clearCitation();
+}
+
+function showCitation(label, cit) {
+  const box = $('citation-detail');
   box.replaceChildren();
   box.style.display = 'block';
-  const b = document.createElement('b'); b.textContent = label;
-  const sep = document.createElement('span'); sep.textContent = ' — ';
-  const span = document.createElement('span'); span.className='span-text';
-  span.textContent = cit.span_text || 'No permitted text';  // safe DOM text rendering
-  box.appendChild(b); box.appendChild(sep); box.appendChild(span);
-  if (cit.locator){
-    const loc = document.createElement('div');
-    const small = document.createElement('small'); small.textContent = 'locator: ' + cit.locator;
-    loc.appendChild(small); box.appendChild(loc);
+  const title = document.createElement('div');
+  title.className = 'evidence-label';
+  title.textContent = label;
+  box.appendChild(title);
+  const span = document.createElement('div');
+  span.className = 'span-text';
+  span.textContent = cit.span_text || 'No permitted text for this persona';
+  box.appendChild(span);
+  if (cit.locator) {
+    const locator = document.createElement('div');
+    locator.className = 'hint';
+    locator.style.marginTop = '6px';
+    locator.textContent = 'Locator: ' + cit.locator;
+    box.appendChild(locator);
+  }
+  $('evidenceEmpty').style.display = 'none';
+  $('evidenceHint').textContent = 'Showing the exact permitted evidence for the selected citation.';
+}
+
+function outcomeClass(outcome, status) {
+  if (outcome === 'ANSWERED') return 'ok';
+  if (outcome === 'ACCESS_REQUIRED' || outcome === 'CLARIFICATION_NEEDED') return 'warn';
+  if (outcome === 'UNAVAILABLE' || status >= 400) return 'bad';
+  return 'neutral';
+}
+
+function render(data, status) {
+  const claims = data.claims || [];
+  $('answerEmpty').style.display = 'none';
+  setBadge((data.outcome || 'ERROR') + ' (HTTP ' + status + ')', outcomeClass(data.outcome, status));
+  $('requestId').textContent = data.request_id || '-';
+  const snap = (data.basis && (data.basis.as_known_at || data.basis.snapshot_at)) || 'n/a';
+  const view = (data.basis && data.basis.time_view) ? data.basis.time_view : 'n/a';
+  $('snapshotLine').textContent = 'Snapshot: ' + view + ' / ' + (data.basis && data.basis.as_known_at ? readableUtc(data.basis.as_known_at) : snap);
+
+  const claimsRoot = $('claims');
+  claimsRoot.replaceChildren();
+  for (const c of claims) {
+    const claim = document.createElement('div');
+    claim.className = 'claim';
+
+    const meta = document.createElement('div');
+    meta.className = 'claim-meta';
+    const typePill = document.createElement('span');
+    typePill.className = 'pill';
+    typePill.textContent = String(c.claim_type || 'claim').replaceAll('_', ' ');
+    const statusPill = document.createElement('span');
+    statusPill.className = 'pill';
+    statusPill.textContent = c.status || '';
+    meta.appendChild(typePill);
+    meta.appendChild(statusPill);
+    claim.appendChild(meta);
+
+    const sentence = document.createElement('div');
+    sentence.className = 'answer-sentence';
+    sentence.textContent = c.display_text || c.text || '';
+    claim.appendChild(sentence);
+
+    const citations = c.citations || [];
+    const list = document.createElement('ul');
+    list.className = 'citations';
+    if (citations.length) {
+      for (const cit of citations) {
+        const label = cit.source_id + '@' + cit.version_id + '#' + cit.span_id;
+        const li = document.createElement('li');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'citation-btn';
+        btn.textContent = label;
+        btn.addEventListener('click', () => showCitation(label, cit));
+        li.appendChild(btn);
+        list.appendChild(li);
+      }
+    } else {
+      const li = document.createElement('li');
+      li.className = 'hint';
+      li.textContent = 'No visible citations for the selected persona.';
+      list.appendChild(li);
+    }
+    claim.appendChild(list);
+    claimsRoot.appendChild(claim);
+  }
+
+  const unresolvedRoot = $('unresolved');
+  unresolvedRoot.replaceChildren();
+  if ((data.unresolved || []).length) {
+    const heading = document.createElement('h3');
+    heading.style.fontSize = '13px';
+    heading.textContent = 'Needs clarification';
+    unresolvedRoot.appendChild(heading);
+    const list = document.createElement('ul');
+    list.style.margin = '4px 0 0';
+    list.style.paddingLeft = '18px';
+    for (const item of data.unresolved) {
+      const li = document.createElement('li');
+      li.textContent = (item.task ? item.task + ': ' : '') + (item.reason || item.status || 'More context is needed.');
+      list.appendChild(li);
+    }
+    unresolvedRoot.appendChild(list);
+  }
+
+  $('diagnostics').textContent = JSON.stringify({
+    request_id: data.request_id,
+    basis: data.basis,
+    diagnostics: data.diagnostics,
+    safe_next_step: data.safe_next_step
+  }, null, 2);
+}
+
+function renderError(status, data) {
+  $('answerEmpty').style.display = 'none';
+  $('claims').replaceChildren();
+  $('unresolved').replaceChildren();
+  clearCitation();
+  const err = $('errorBox');
+  err.replaceChildren();
+  err.style.display = 'block';
+
+  const title = document.createElement('strong');
+  title.textContent = status ? 'Request failed (HTTP ' + status + ')' : 'Request failed';
+  err.appendChild(title);
+
+  const message = document.createElement('div');
+  if (data && data.error === 'invalid_timestamp') {
+    message.textContent = 'Invalid timestamp' + (data.field ? ' in ' + data.field : '') + ': ' + (data.detail || 'use an ISO-8601 time with a timezone.');
+  } else if (data && data.outcome === 'UNAVAILABLE') {
+    const reason = data.unresolved && data.unresolved[0] && data.unresolved[0].reason;
+    message.textContent = reason || data.safe_next_step || 'A required evidence source is unavailable.';
+  } else {
+    message.textContent = (data && (data.detail || data.error || data.safe_next_step)) || 'Could not reach /ask. Check that the local server is running.';
+  }
+  err.appendChild(message);
+
+  if (data && data.safe_next_step && data.outcome === 'UNAVAILABLE') {
+    const next = document.createElement('div');
+    next.style.marginTop = '6px';
+    next.textContent = data.safe_next_step;
+    err.appendChild(next);
+  }
+  if (data && data.request_id) $('requestId').textContent = data.request_id;
+  const label = data && data.outcome ? data.outcome + ' (HTTP ' + status + ')' : (status ? 'ERROR (HTTP ' + status + ')' : 'ERROR');
+  setBadge(label, 'bad');
+  $('diagnostics').textContent = JSON.stringify({ request_id: data && data.request_id, basis: data && data.basis, diagnostics: data && data.diagnostics, safe_next_step: data && data.safe_next_step }, null, 2);
+}
+
+function addKpi(root, label, value) {
+  const box = document.createElement('div');
+  box.className = 'kpi';
+  const l = document.createElement('div');
+  l.className = 'kpi-label';
+  l.textContent = label;
+  const v = document.createElement('div');
+  v.className = 'kpi-value';
+  v.textContent = value;
+  box.appendChild(l);
+  box.appendChild(v);
+  root.appendChild(box);
+}
+
+function renderDashboard(data) {
+  const root = $('dashboard');
+  root.replaceChildren();
+  const scope = data.persona_scope || 'selected persona';
+  $('dashboardScope').textContent = 'Persona scope: ' + scope + ' · since process start (' + readableUtc(data.started_at) + ') · in-memory only, not persistent or cross-worker.';
+
+  if (!data.requests_total) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.textContent = 'No requests recorded for this persona since process start. Counts reset when the server restarts.';
+    root.appendChild(empty);
+    return;
+  }
+
+  const kpis = document.createElement('div');
+  kpis.className = 'kpis';
+  addKpi(kpis, 'Requests', String(data.requests_total));
+  const errors = data.error_counts || {};
+  const errorTotal = Object.values(errors).reduce((sum, n) => sum + Number(n || 0), 0);
+  addKpi(kpis, 'Errors', String(errorTotal));
+  const durations = data.duration_ms || {};
+  addKpi(kpis, 'p50 latency', String(durations.p50 ?? 0) + ' ms');
+  addKpi(kpis, 'p95 latency', String(durations.p95 ?? 0) + ' ms');
+  addKpi(kpis, 'Max latency', String(durations.max ?? 0) + ' ms');
+  root.appendChild(kpis);
+
+  const outcomeLine = document.createElement('div');
+  outcomeLine.className = 'hint';
+  const outcomeCounts = data.outcome_counts || {};
+  const outcomeNames = Object.keys(outcomeCounts);
+  outcomeLine.textContent = 'Outcomes: ' + (outcomeNames.length ? outcomeNames.map((k) => k + ' ' + outcomeCounts[k]).join(' · ') : 'none recorded');
+  root.appendChild(outcomeLine);
+
+  const errorLine = document.createElement('div');
+  errorLine.className = 'hint';
+  const errorNames = Object.keys(errors);
+  errorLine.textContent = 'Error types: ' + (errorNames.length ? errorNames.map((k) => k + ' ' + errors[k]).join(' · ') : 'none recorded');
+  root.appendChild(errorLine);
+
+  const heading = document.createElement('h3');
+  heading.style.fontSize = '13px';
+  heading.style.margin = '12px 0 0';
+  heading.textContent = 'Recent events';
+  root.appendChild(heading);
+
+  const events = data.recent_events || [];
+  if (!events.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.style.marginTop = '8px';
+    empty.textContent = 'No recent events recorded.';
+    root.appendChild(empty);
+    return;
+  }
+  const list = document.createElement('ul');
+  list.className = 'event-list';
+  for (const e of events) {
+    const li = document.createElement('li');
+    li.className = 'event-item';
+    const head = document.createElement('div');
+    head.className = 'row';
+    const rid = document.createElement('code');
+    rid.textContent = e.request_id || 'request';
+    const outcome = document.createElement('span');
+    outcome.className = 'pill';
+    outcome.textContent = (e.outcome || 'UNKNOWN') + ' · HTTP ' + (e.http_status ?? '-');
+    const duration = document.createElement('span');
+    duration.className = 'pill';
+    duration.textContent = String(e.duration_ms ?? 0) + ' ms';
+    head.appendChild(rid);
+    head.appendChild(outcome);
+    head.appendChild(duration);
+    if (e.access) {
+      const access = document.createElement('span');
+      access.className = 'pill';
+      access.textContent = String(e.access);
+      head.appendChild(access);
+    }
+    li.appendChild(head);
+    if (Array.isArray(e.stages) && e.stages.length) {
+      const stages = document.createElement('div');
+      stages.className = 'hint';
+      stages.style.marginTop = '4px';
+      stages.textContent = 'Stages: ' + e.stages.map((s) => s.stage + ' (' + s.status + ')').join(' → ');
+      li.appendChild(stages);
+    }
+    list.appendChild(li);
+  }
+  root.appendChild(list);
+}
+
+async function loadMetrics() {
+  const persona = $('demo_persona').value;
+  const root = $('dashboard');
+  try {
+    const r = await fetch('/metrics?persona=' + encodeURIComponent(persona));
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    if (persona !== $('demo_persona').value) return;
+    renderDashboard(data);
+  } catch (e) {
+    root.replaceChildren();
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.textContent = 'Could not load metrics for this persona.';
+    root.appendChild(empty);
   }
 }
-async function loadMetrics(){
-  const persona = document.getElementById('demo_persona').value;
-  const r = await fetch('/metrics?persona=' + encodeURIComponent(persona));
-  document.getElementById('metrics').textContent = JSON.stringify(await r.json(), null, 2);
+
+async function ask() {
+  const btn = $('askBtn');
+  btn.disabled = true;
+  btn.textContent = 'Asking...';
+  resetAnswer('Waiting for answer...');
+  const body = {
+    question: $('question').value,
+    service_id: $('service_id').value || null,
+    event_time: $('event_time').value || null,
+    incident_id: $('incident_id').value || null,
+    action_time: $('action_time').value || null,
+    time_view: $('time_view').value || null,
+    demo_persona: $('demo_persona').value || null
+  };
+  try {
+    const r = await fetch('/ask', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    let data = null;
+    try { data = await r.json(); } catch (e) { data = {error: 'invalid_response'}; }
+    if (body.demo_persona !== $('demo_persona').value) {
+      resetAnswer('Persona changed while the request was in flight. The previous answer and evidence were cleared.');
+      return;
+    }
+    if (!r.ok) renderError(r.status, data);
+    else render(data, r.status);
+  } catch (e) {
+    if (body.demo_persona === $('demo_persona').value) {
+      renderError(0, {error: 'network_error', detail: 'Could not reach /ask. Check that the local server is running.'});
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Send fresh /ask request';
+    await loadMetrics();
+  }
 }
+
+$('askBtn').addEventListener('click', ask);
+$('demo_persona').addEventListener('change', () => {
+  resetAnswer('Persona changed. The previous answer and evidence were cleared for the selected persona.');
+  loadMetrics();
+});
 loadMetrics();
 </script></body></html>"""
 

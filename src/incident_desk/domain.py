@@ -80,6 +80,7 @@ class Claim:
     citations: list[Citation] = field(default_factory=list)
     relevant_times: dict[str, str] = field(default_factory=dict)
     basis: dict[str, Any] = field(default_factory=dict)
+    display_text: str = ""
 
 
 @dataclass(frozen=True)
@@ -126,6 +127,7 @@ class AskResponse:
                     "claim_type": c.claim_type,
                     "status": c.status.value,
                     "text": c.text,
+                    "display_text": c.display_text or c.text,
                     "citations": [cit.__dict__ for cit in c.citations],
                     "relevant_times": c.relevant_times,
                     "basis": c.basis,

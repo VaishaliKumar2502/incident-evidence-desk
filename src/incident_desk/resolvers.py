@@ -6,6 +6,7 @@ from typing import Optional, Protocol
 
 from .access import discoverable_but_unreadable, filter_records_for_read, normalize_persona
 from .domain import Claim, EvidenceRecord, Outcome, fmt_utc, parse_utc
+from .presentation import cap_first, readable_utc, service_phrase
 
 
 class SourceAdapter(Protocol):
@@ -113,6 +114,10 @@ def resolve_ownership(
             citations=cites,
             relevant_times={"event_time": fmt_utc(event_time)},
             basis={"as_known_at": fmt_utc(as_known_at) if as_known_at else None, "conflict": True},
+            display_text=(
+                f"{cap_first(service_phrase(service_id))} has conflicting authoritative ownership records "
+                f"at {readable_utc(event_time)}; human review is required."
+            ),
         )
 
     # Pick the deterministically latest recorded active record (same owner case) for auditability.
@@ -141,6 +146,11 @@ def resolve_ownership(
         text += " (Historical view: based on records known at the selected cutoff; a later correction exists.)"
     if chosen_is_correction and as_known_at is None:
         text += " (Latest available authoritative snapshot; this record corrects earlier history.)"
+    display_text = f"{cap_first(service_phrase(service_id))} was owned by {owner} at {readable_utc(event_time)}."
+    if later_record_supersedes_chosen and as_known_at is not None:
+        display_text += " This is a historical view; a later correction exists."
+    if chosen_is_correction and as_known_at is None:
+        display_text += " This is the latest authoritative snapshot and includes a correction."
     return Claim(
         claim_type="ownership_at_time",
         status=Outcome.ANSWERED,
@@ -148,6 +158,7 @@ def resolve_ownership(
         citations=[chosen.citation_for("owner_row")],
         relevant_times={"event_time": fmt_utc(event_time)},
         basis=basis,
+        display_text=display_text,
     )
 
 
@@ -176,9 +187,19 @@ def resolve_alerts(*, persona: str, service_id: str, event_time: datetime, recor
                      [], {"event_time": fmt_utc(event_time)}, {"coverage_checked": "checkout alert fixtures only"})
     cites = [r.citation_for("alert") for _, r in window]
     texts = [r.spans["alert"].text for _, r in window]
+    details = []
+    for obs, r in window:
+        raw = r.spans["alert"].text
+        symptom = raw.split("alert:", 1)[1].strip().rstrip(".") if "alert:" in raw else raw.rstrip(".")
+        details.append(f"at {readable_utc(obs)}, {symptom}")
+    display_text = (
+        f"{cap_first(service_phrase(service_id))} showed observed alert evidence near "
+        f"{readable_utc(event_time)}: " + "; ".join(details) + "."
+    )
     return Claim("alerts_observed", Outcome.ANSWERED,
                  f"Observed alert evidence for {service_id}: " + " | ".join(texts),
-                 cites, {"event_time": fmt_utc(event_time)}, {"count": len(window)})
+                 cites, {"event_time": fmt_utc(event_time)}, {"count": len(window)},
+                 display_text=display_text)
 
 
 def resolve_runbook(*, persona: str, service_id: str, question: str, records: list[EvidenceRecord]) -> Claim:
@@ -209,13 +230,24 @@ def resolve_runbook(*, persona: str, service_id: str, question: str, records: li
         return Claim("runbook_guidance", Outcome.INSUFFICIENT_EVIDENCE,
                      f"No accessible authoritative runbook evidence found for {service_id} timeout.", [], {}, {})
     chosen = sorted(candidates, key=lambda r: (r.recorded_at, r.version_id))[-1]
+    title = chosen.metadata.get("title") or "Runbook"
+    display_text = (
+        f"{title} for {service_phrase(service_id)} (recorded {readable_utc(chosen.recorded_at)}) recommends: "
+        f"{chosen.spans['diagnostics'].text} It does not grant approval for state-changing actions."
+    )
     return Claim(
         "runbook_guidance",
         Outcome.ANSWERED,
         "Runbook recommends diagnostics first: " + chosen.spans["diagnostics"].text + " Runbook guidance does not grant approval for state-changing actions.",
         [chosen.citation_for("diagnostics"), chosen.citation_for("rollback_guard")],
         {},
-        {"runbook_title": chosen.metadata.get("title"), "note": "procedure_only_not_approval", "ignored_untrusted_content": True},
+        {
+            "runbook_title": chosen.metadata.get("title"),
+            "recorded_at": fmt_utc(chosen.recorded_at),
+            "note": "procedure_only_not_approval",
+            "ignored_untrusted_content": True,
+        },
+        display_text=display_text,
     )
 
 
@@ -269,7 +301,15 @@ def resolve_approval(
         if applicable_grant is not None:
             cites.append(applicable_grant.citation_for("grant"))
             basis["grant_also_present_but_revoked_or_expired_context"] = True
-        return Claim("approval_status", Outcome.ANSWERED, text, cites, {"action_time": fmt_utc(action_time), "incident_id": incident_id or ""}, basis)
+        display_text = (
+            f"{cap_first(action)} for {service_phrase(service_id)} on {incident_id} is not authorized at "
+            f"{readable_utc(action_time)} under the recorded approval. Contact the incident commander to verify."
+        )
+        return Claim(
+            "approval_status", Outcome.ANSWERED, text, cites,
+            {"action_time": fmt_utc(action_time), "incident_id": incident_id or ""}, basis,
+            display_text=display_text,
+        )
 
     if applicable_grant is None:
         # No accessible applicable grant. This is NOT an inferred denial.
@@ -291,4 +331,8 @@ def resolve_approval(
         [applicable_grant.citation_for("grant")],
         {"action_time": fmt_utc(action_time), "incident_id": incident_id or ""},
         {"incident_id": incident_id, "action": action, "grant_recorded_at": fmt_utc(applicable_grant.recorded_at)},
+        display_text=(
+            f"{cap_first(action)} for {service_phrase(service_id)} on {incident_id} is authorized at "
+            f"{readable_utc(action_time)} under the recorded approval."
+        ),
     )
