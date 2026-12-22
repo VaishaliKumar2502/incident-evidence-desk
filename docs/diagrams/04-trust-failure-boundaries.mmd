@@ -1,0 +1,22 @@
+flowchart LR
+  subgraph Untrusted["UNTRUSTED / CLIENT-SELECTED"]
+    Q["Question text + user-supplied incident/service/time context<br/>VERIFIED: no raw text in metrics/logs"]
+    P["demo_persona selector<br/>simulation only, NOT authentication<br/>VERIFIED: role gate"]
+    M["Malicious runbook text v4-malicious<br/>VERIFIED: ignored, no instruction execution"]
+  end
+  subgraph Boundary["SERVER-ENFORCED BOUNDARY (api.py + access.py + resolvers.py)"]
+    V["Validation: bounded body, timezone-explicit timestamps -> 422"]
+    G["Persona gate: no_discover (no existence), discover_only (ACCESS_REQUIRED), on_call (permitted citations)"]
+    A["Authority/time reconciliation: signed+approved, [start,end), supersession, revocation"]
+    S["Controlled source_lookup seam: internal/test only; no public fault-injection param<br/>VERIFIED: HTTP 503 + one metric event + correlated trace/log"]
+    R["Safe DOM rendering: textContent + addEventListener; no citation text inline JS<br/>VERIFIED: untrusted markup passage test"]
+  end
+  subgraph Output["PERMITTED OUTPUT"]
+    C["Claims + exact span_text citations + redacted diagnostics + persona-scoped metrics"]
+  end
+
+  Q --> V --> G --> A --> C
+  P --> G
+  M --> A
+  S --> C
+  R --> C

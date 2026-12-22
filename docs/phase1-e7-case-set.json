@@ -1,0 +1,14 @@
+{
+  "name": "phase1-small-named-lexical-cases-v1",
+  "description": "8 small named cases over fictional versioned fixtures; exact span IDs are authority labels, lexical ranking is candidate aid only.",
+  "cases": [
+    {"id": "E7-01", "query": "Who owned checkout at 02:14?", "event_time": "2026-03-01T02:14:00Z", "intent": "ownership", "expected": ["REG-CHECKOUT@v1#owner_row"]},
+    {"id": "E7-02", "query": "Who owned checkout at 03:15?", "event_time": "2026-03-01T03:15:00Z", "intent": "ownership", "expected": ["REG-CHECKOUT@v2#owner_row"]},
+    {"id": "E7-03", "query": "What alerts fired for checkout around 02:14?", "event_time": "2026-03-01T02:14:00Z", "intent": "alert", "expected": ["ALERT-CHECKOUT-001@v1#alert", "ALERT-CHECKOUT-002@v1#alert"]},
+    {"id": "E7-04", "query": "What does the checkout timeout runbook recommend for diagnostics?", "event_time": "2026-03-01T02:14:00Z", "intent": "runbook", "expected": ["RB-CHECKOUT-TIMEOUT@v3#diagnostics", "RB-CHECKOUT-TIMEOUT@v3#rollback_guard"]},
+    {"id": "E7-05", "query": "What does the runbook say about rollback guard for checkout timeout?", "event_time": "2026-03-01T02:14:00Z", "intent": "runbook", "expected": ["RB-CHECKOUT-TIMEOUT@v3#diagnostics", "RB-CHECKOUT-TIMEOUT@v3#rollback_guard"]},
+    {"id": "E7-06", "query": "Am I authorized to roll back checkout for INC-104 at 02:50?", "event_time": "2026-03-01T02:50:00Z", "action_time": "2026-03-01T02:50:00Z", "intent": "authorization", "expected": ["APR-INC104-ROLLBACK@v1#grant"]},
+    {"id": "E7-07", "query": "Am I authorized to roll back checkout for INC-104 at 03:10?", "event_time": "2026-03-01T03:10:00Z", "action_time": "2026-03-01T03:10:00Z", "intent": "authorization", "expected": ["APR-INC104-ROLLBACK-REV@v1#revocation"]},
+    {"id": "E7-08", "query": "Who was the owner of checkout at 2026-03-01T03:00:00Z?", "event_time": "2026-03-01T03:00:00Z", "intent": "ownership", "expected": ["REG-CHECKOUT@v2#owner_row"]}
+  ]
+}

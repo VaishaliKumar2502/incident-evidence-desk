@@ -2,7 +2,7 @@
 
 This is a navigation page only. It is **not** a product specification.
 
-## Source documents (do not edit to resolve conflicts)
+## Source documents (edited only for version/status alignment; no wholesale replacement)
 
 | Document | Role |
 | --- | --- |
@@ -15,21 +15,25 @@ This is a navigation page only. It is **not** a product specification.
 
 Later explicit owner decisions supersede product proposals in the source documents. Course obligations are preserved separately. See [`docs/decisions.md`](docs/decisions.md) for the dated hierarchy and exact supersession locations.
 
-## Phase 0 discovery artifacts
+## Phase 0 / Phase 1 design artifacts
 
 | Artifact | Contents |
 | --- | --- |
 | [`docs/phase0-review.md`](docs/phase0-review.md) | Step 1 problem/scope, Step 9 T-01–T-12 audit + T-15–T-19 decision cards, Step 11 phase teaching order, Step 13 review/spike ledger, and exit checkpoint |
-| [`docs/matrices.md`](docs/matrices.md) | Steps 2–4, 6–7, 10, 12: journeys J1–J7, scenarios, source inventory, FR-01–FR-26, QR-01–QR-11, C1–C25, traceability |
+| [`docs/matrices.md`](docs/matrices.md) | Steps 2–4, 6–7, 10, 12: journeys J1–J7, scenarios, source inventory, FR-01–FR-26, QR-01–QR-16, C1–C25, traceability |
 | [`docs/corpus-blueprint.md`](docs/corpus-blueprint.md) | Proposed corpus layout, source-to-answer map, data contract, worked C22 request/response, C1–C25 record map, DATA/CACHE boundaries, LFU teaching note |
-| [`docs/decisions.md`](docs/decisions.md) | Step 5 business rules, exact visibility proposal, cache correctness, authoritative-vs-derived boundary, overall roll-up, and Step 12 dated D-01–D-12 log |
+| [`docs/decisions.md`](docs/decisions.md) | Step 5 business rules, owner-decided O-03/P-01 visibility, cache correctness, authoritative-vs-derived boundary, overall roll-up, and Step 12 dated D-01–D-12 log |
 | [`docs/estimates.md`](docs/estimates.md) | Step 8 arithmetic, assumptions, deferred LFU comparison, and Phase 1 spike obligations |
-| [`docs/progress.md`](docs/progress.md) | Per-step status, phase gate status, three OPEN Phase 1 spikes, next step, and change log |
+| [`docs/phase1-design-decisions.md`](docs/phase1-design-decisions.md) | Phase 1 design record (21 Dec 2026; fictional incident 2026-03-01 UTC): routing, `/ask` contract proposal, authority/time rules, access, observability, acceptance dataset; marks OPEN/RECOMMENDED items |
+| [`docs/progress.md`](docs/progress.md) | Per-step status, phase gate status, OPEN Phase 1 spikes, reconciliation notes, next step, and change log |
+| [`docs/architecture.md`](docs/architecture.md) | Phase 1 draft architecture (proposed/implemented labels; no unverified implementation claims) |
 
 ## Conventions
 
 - **Statuses:** `COMPLETE`, `DRAFT`, `MISSING`; blockers are labeled `BLOCKER`, deferred items `DEFERRED → Phase 1`.
-- **Estimates are not measurements.** No test result, metric, quota, price, or deployment is claimed as verified unless a reproducible run artifact is linked.
-- **Requirements are not implementations.** Bounded LFU is a confirmed Phase 8 requirement (D-10), but no cache exists; Phase 1 public-path, persistence, and model-feasibility findings remain OPEN (D-11).
+- **Estimates are not measurements.** §8.1–§8.7 in `docs/estimates.md` are arithmetic assumptions (20 Dec 2026). §8.8–§8.9 contain 22 Dec 2026 local measured results and honest blockers; public-path, hosted persistence, and real provider-quota evidence remain unverified.
+- **Requirements are not implementations.** Bounded LFU is a confirmed Phase 8 requirement (D-10), but no cache exists. Phase 1 local slice is verified by tests/static checks in isolated `.venv` (`49 passed, 1 warning`; `ruff All checks passed!`), but public live path, hosted restart persistence, and real optional-inference account eligibility remain BLOCKED/UNVERIFIED (D-11/O-01/O-05/O-06).
 - **Tradeoffs are provisional.** No database, streaming platform, or distributed infrastructure is selected solely to demonstrate vocabulary; derived views are gated by authoritative versions/watermarks.
+- **Request outcomes:** understood-but-unsupported/unimplemented or action-execution requests are distinct from supported claims with insufficient accessible evidence. Keep outcome/status labels separate.
+- **Runbook safety (Phase 1):** runbook text is procedure guidance only, not incident/action approval. "Restart service" is classified as a **state-changing** step and must never be presented as permitted-now without a separately documented policy and recorded approval (D-03/D-09; Phase 1 design).
 - **Learning map:** Jam with AI, https://jamwithai.substack.com/p/system-design-for-engineers-all-concepts (guide, not spec). Phase 0 uses Part I (#1–#4); inspected articles are listed in `docs/phase0-review.md`.

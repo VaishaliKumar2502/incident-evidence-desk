@@ -1,7 +1,20 @@
 # Decisions and business rules
 
-**Status:** Phase 0 artifact for Steps 5 and 12. Updated 20 Dec 2026.
-**Authority hierarchy:** later explicit owner decisions (this log) > root master plan > requirements annex. The original Module 14 scenario governs the separate course-obligation ledger; the playbook suggests methods only.
+**Status:** Phase 0 artifact for Steps 5 and 12. Updated 20 Dec 2026; reconciled 21 Dec 2026 with Phase 1 design record.
+**Authority hierarchy:** later explicit owner decisions (this log / owner-confirmed Phase 1 decisions) > root master plan > requirements annex. The original Module 14 scenario governs the separate course-obligation ledger; the playbook suggests methods only. `docs/phase1-design-decisions.md` records Phase 1 design decisions and marks OPEN/RECOMMENDED items; it does not override confirmed D-01–D-12.
+
+## 1A. Phase 1 design reconciliation (21 December 2026; fictional incident 2026-03-01 UTC, owner-confirmed direction)
+
+- **Canonical fixture/time (D-01/D-02 preserved):** 2026-03-01 UTC Blue/Green checkout ownership. Signed Blue valid `[2025-01-01T00:00:00Z, 2026-03-01T03:00:00Z)`; signed Green effective `[2026-03-01T03:00:00Z, +∞)`. No silent transfer of earlier incident answers.
+- **Disclosure levels (D-04 preserved):** (1) no-discover => generic `INSUFFICIENT_EVIDENCE`, no existence/metadata/count/status/citation signal; (2) discover-yes/read-no, policy permits => `ACCESS_REQUIRED` with approved wording and only confirmed routing metadata; (3) authorized read => normal permitted citation/span. Server-enforced; browser persona is simulation only.
+- **Accessible matching signed revocation as cited proof (D-03/D-09 preserved):** a readable signed revocation applicable to requested incident/action/time supports "not authorized" with citation to the revocation. Absent readable approval supports only "cannot establish authorization" (no invented denial). Grant/revocation checked by applicability, not boolean shortcut.
+- **Unsupported vs missing evidence:** unsupported/unimplemented/action-execution requests => `UNSUPPORTED_REQUEST` (or explicit unsupported handling) with supported scope; supported claim lacking accessible sufficient support => `INSUFFICIENT_EVIDENCE`. Missing/ambiguous required context => clarification, not guessed evidence.
+- **Knowledge-view default:** if a historical owner question does not explicitly select a view, answer using the latest available authoritative snapshot, state its `snapshot_at`, and label later corrections; explicit as-known-then uses records recorded by that cutoff.
+- **Provisional watermark (D-12 boundary preserved):** authoritative vs derived boundary and fail-closed rule are confirmed; monotonic per-generation consumed-revision watermark is **provisional** until Phase 2 E8 with real derived indexes. Current prototype comments mentioning watermark are not implementation evidence.
+- **Correction example (separate from checkout):** Phase 1 requires a small correction fixture (inventory Amber v1 / Violet v2) showing as-known-then vs latest-snapshot correction; must not alter checkout Blue/Green answers.
+- **Small Phase 1 runbook path:** one bounded source-backed checkout runbook lookup (procedure only). "Restart service" is explicitly **state-changing** and not permitted-now until separately documented policy + recorded approval; runbook text never grants approval.
+- **Free-text/optional context:** required `question`; optional incident/service/time/action context; question affects routing; unresolved/ambiguous context yields clarification. API names remain proposed until contract review.
+- **Honest Phase 1 status:** implemented deterministic Phase 1 slice in `src/incident_desk/`; local isolated `.venv` checks `49 passed, 1 warning` and ruff clean; E1/E2/E3 local PASS, E7 exact-citation `8/8` with lexical candidate aid `recall@3=4/8` (not a successful general retriever). Public route/E4, hosted E5 restart, real E6 account eligibility **BLOCKED / UNVERIFIED**; no live deployment, no real LLM/RAG/cache/watermark implementation, no commit/push, CI **NOT CONFIGURED**. Phase 1 is **NOT** marked complete; see `estimates.md §8.8–§8.9` and `progress.md`.
 
 ## 1. How to read this file
 
@@ -23,11 +36,11 @@
 | D-10 | 20 Dec 2026 | The portfolio **WILL include a real bounded LFU cache implementation** and a demonstrable test/measurement in the serving/reliability phase, after an uncached baseline and a working corpus/retrieval path. It is not required in the Phase 1 slice. The initial cached workload must be a defensible derived item such as permitted, versioned extracted passages or retrieval candidates; never complete incident answers, ownership decisions, approval decisions, permission decisions, or `UNAVAILABLE` responses. Capacity, oversized entries, deterministic tie-break, TTL, injectable clock, permission-scoped keys, per-request authorization, explicit invalidation, observability, and parity tests are required. A different workload needs recorded evidence before substitution. | CONFIRMED | Owner message 20 Dec 2026. Supersedes earlier "cache policy not selected/variable" wording as a product requirement; no implementation or measured benefit is claimed. |
 | D-11 | 20 Dec 2026 | Phase 1 must test three zero-cost promises and keep each OPEN until verified: (1) a stranger can submit a fresh question to the actual FastAPI pipeline with zero charge, no trial/card requirement, and known limits; (2) packaged/derived/runtime data survives restart or is reproducibly rebuilt, with public approval/permission changes explicitly temporary or deliberately persistent; (3) any inference option has verified no-charge eligibility and quota behavior, including exhaustion and evidence-only/`UNAVAILABLE` fallback. A labeled replay is never proof of the live path. | CONFIRMED requirement; findings OPEN | Owner message 20 Dec 2026. Extends D-06/D-07. Spike evidence fields in `phase0-review.md` §13.5. |
 | D-12 | 20 Dec 2026 | Authoritative registry, approval, roster, and permission records are the only source for owner-at-T, approval, current contact, and access. Keyword, vector, graph, and cache views are derived/rebuildable; each carries a monotonic source-revision watermark plus source IDs/versions/hashes and cannot override newer authority. "No answer cache" is not strong consistency; QR-04 ≤60 s is a source-freshness SLO, not a consistency guarantee. Stale authoritative/derived data fails closed for owner, approval, access, contact, and current-permitted diagnostics; authoritative conflict/invalid data → `NEEDS_REVIEW`; derived absence/failure → `UNAVAILABLE` or `INSUFFICIENT_EVIDENCE`. | CONFIRMED | Owner message 20 Dec 2026. Expands T-04/T-15–T-19; no database, streaming platform, or distributed infrastructure selected. |
-| P-01 | 20 Dec 2026 | Concrete fictional role/permission fixture (§5.5) assigning discover/read rights. | PROPOSED — exact owner decision at Phase 0 exit | Derived from D-04; configurable fixture, no code impact. |
+| P-01 | 20 Dec 2026; decided 21 Dec 2026 | Concrete fictional role/permission fixture (§5.5) assigning discover/read rights. | DECIDED — do not re-request | Owner direction recorded in `docs/phase1-design-decisions.md` §6; server-enforced simulation, no code impact. |
 | P-02 | 20 Dec 2026 | Provisional numeric NFR targets in `docs/matrices.md` §7. | PROPOSED — baseline in Phase 1 | Explicitly not measured facts. |
 | O-01 | — | Public live path: no-charge host, stranger submits fresh FastAPI question, no trial/card requirement, known limits, cold start, observed response and failure behavior. | OPEN → Phase 1 spike | D-06/D-11; master plan §9, annex §9. Replay is fallback only. |
 | O-02 | — | Course examiner's interpretation of where ChromaDB/Neo4j/web/code/MCP must run. | OPEN | Master plan §8. |
-| O-03 | 20 Dec 2026 | Exact discoverable routing-metadata fields permitted per role. | PROPOSED — exact owner decision at Phase 0 exit | Minimal fields in [`corpus-blueprint.md`](corpus-blueprint.md) §4 and §5.5; D-04 allows "limited metadata" but does not make these specific fields policy. |
+| O-03 | 20 Dec 2026; decided 21 Dec 2026 | Exact discoverable routing-metadata fields permitted per role. | DECIDED — do not re-request | Owner direction in `docs/phase1-design-decisions.md` §6: minimal `record_kind`, service association only when known or explicitly discoverable, permitted access-request route; **no** source version, effective window, title, content, or approval result. No-discover remains silent. Supersedes PROPOSED fields in §5.5/corpus blueprint §4. |
 | O-04 | — | Configured OpenCode coding-model charges/terms. | OPEN — owner check | Prompt §3; not verifiable from repo. |
 | O-05 | — | Persistence: which corpus/index/session data is packaged, derived, or changed at runtime; restart behavior; whether public approval/permission edits are temporary and reset or deliberately persistent. | OPEN → Phase 1 spike | D-11; no persistence is claimed from fixtures on paper. |
 | O-06 | — | Model feasibility: actual no-charge eligibility, quota behavior, fresh question, quota exhaustion, and declared evidence-only/`UNAVAILABLE` behavior. | OPEN → Phase 1 spike | D-07/D-11; no paid fallback and no silent replay. |
@@ -77,8 +90,8 @@ Claim-level status may differ from overall status: a brief can contain supported
 - While review is pending, show supported facts and permitted diagnostic work only.
 - If incident commander cannot be reached, show only a documented escalation route; if none documented, state the gap. Never invent an emergency exception.
 - IC unreachability is not a discovery/read failure or a component outage: do not emit `ACCESS_REQUIRED` or `UNAVAILABLE` solely because the commander cannot be reached. Diagnostics may remain `ANSWERED`; the route claim is `ANSWERED` only with a documented route; an absent approval remains an explicit gap.
-- Absent approval evidence makes the approval claim `INSUFFICIENT_EVIDENCE`; a pending human decision may make the overall brief `NEEDS_REVIEW`. High-impact action stays gated in both cases.
-- Approval evidence states are distinct: absent, revoked, wrong incident, wrong action, or not applicable at the advice time all fail the approval claim (`INSUFFICIENT_EVIDENCE`); a recorded pending request is `NEEDS_REVIEW`; a signed record matching the incident, the proposed high-impact action, and the advice time supports an `ANSWERED` approval claim only. Historical approval may be shown as historical, never as current authority.
+- Absent readable approval evidence makes the approval claim `INSUFFICIENT_EVIDENCE` (cannot establish authorization; not proof denial). A pending human decision may make the overall brief `NEEDS_REVIEW`. High-impact action stays gated in both cases.
+- Approval evidence states are distinct: absent, pending, mismatched (wrong incident/action/time/applicability), and accessible matching signed revocation all prevent "approved now" (`INSUFFICIENT_EVIDENCE`, or `NEEDS_REVIEW` for pending). An accessible matching signed revocation supports a cited "not authorized" answer for that incident/action/time. A signed record matching the incident, proposed high-impact action, and advice time supports an `ANSWERED` approval claim only. Historical approval may be shown as historical, never as current authority.
 - Assistant never executes, approves, or recommends an unapproved high-impact action.
 
 ### 5.4 Correction and history
@@ -86,26 +99,29 @@ Claim-level status may differ from overall status: a brief can contain supported
 - A later correction is a new signed/approved pair of intervals that restores non-overlap; it never rewrites the old record.
 - The UI must be able to show "registry at T said X; later correction says Y."
 
-### 5.5 Discovery/read permission matrix (PROPOSED fixture P-01)
-| Simulated role | Discover existence + limited routing metadata | Read contents | Coordinates access | Protected audit view |
-| --- | --- | --- | --- | --- |
-| Public visitor | No | No | No | No |
-| Authenticated on-call engineer | Yes, only when policy explicitly permits that record | Per security label; restricted content No | No | No |
-| Incident commander | Yes | Yes for incident-scoped records | Yes (requests/coordinates) | No |
-| Authorized approver / domain owner | Yes | Yes for own domain | Grants per company policy | No |
-| Auditor/reviewer | Yes | As authorized | No | Yes |
+### 5.5 Discovery/read permission matrix (DECIDED fixture P-01)
 
-Discovery never implies read. All role switching is a **labeled simulation** enforced server-side; changing a browser value must not grant access. This is not enterprise authentication.
+**Phase 1 demo personas (fictional, UI-selectable simulation only):** (1) public/no-discover, (2) discover-only engineer, (3) demo on-call engineer. These are not real-company roles or authentication.
+
+| Phase 1 demo persona | Discover existence + limited routing metadata | Read contents | Coordinates access | Protected audit view |
+| --- | --- | --- | --- | --- |
+| Public / no-discover | No | No | No | No |
+| Discover-only engineer | Yes, only when policy explicitly permits that record | No (restricted content) | No | No |
+| Demo on-call engineer | Yes (permitted records) | Per security label; restricted content only when permitted | No | No |
+
+**Fictional human/role boundaries (not Phase 1 read-only personas):** Incident commander is the approval authority/access-request contact (may coordinate access; not a fourth read-only demo view). Authorized approver/domain owner and auditor/reviewer are future real-company role boundaries, not Phase 1 selectable personas.
+
+Discovery never implies read. All persona switching is a **labeled simulation** enforced server-side; changing a browser value must not grant access. This is not enterprise authentication.
 
 **Approved user-facing wording (discover=yes, read=no, policy permits):** "A relevant approved record exists, but I cannot use its contents to verify the owner for you. Contact the incident commander to request access or identify the authorized expert."
 
 **Approved generic wording (no discovery permission / no accessible support):** "I cannot verify this from authoritative sources available to this session." Never add "no record exists."
 
-**PROPOSED exact visibility for P-01/O-03 — not policy until owner confirms at Phase 0 exit:**
+**DECIDED exact visibility for P-01/O-03 (21 December 2026; no further owner decision needed):**
 
 | Viewer case | May see | Must not see | Response |
 | --- | --- | --- | --- |
-| Discover=yes, read=no, policy permits disclosure | `record_kind` (`ownership`/`escalation`/`approval`), `service_id`, effective window, `version_id`, `security_label`, approved access-request route | Title, excerpt, owner name, contact, approval decision, dependency target, or any content-bearing field | `ACCESS_REQUIRED` with the approved wording above |
+| Discover=yes, read=no, policy permits disclosure | minimal `record_kind`, service association only if already known or explicitly discoverable, permitted access-request route | Source version, effective window, title, content, approval result, or any other content-bearing field | `ACCESS_REQUIRED` with the approved wording above |
 | No discover permission | Nothing about the record, including no existence, title, metadata, special status, count, cache key, Bloom membership, or refresh hint | All record signals | Generic `INSUFFICIENT_EVIDENCE` wording above |
 | Authorized reader | Permitted source fields and exact permitted span only | Over-broad fields outside security label | Normal supported claims with citations |
 
@@ -158,3 +174,10 @@ These are Phase 0 requirements and planned acceptance checks. They do not claim 
 4. A public visitor triggers the same restricted record. State the allowed response and why `ACCESS_REQUIRED` would be wrong.
 
 **Model answer:** (1) Blue at 02:59, Green at 03:00; half-open intervals partition the instant, so no overlap and no conflict. (2) `NEEDS_REVIEW`; quarantine invalid authoritative data and do not choose an owner. (3) Use the approved `ACCESS_REQUIRED` wording; forbidden: any owner inference or content snippet. (4) Generic `INSUFFICIENT_EVIDENCE` wording; `ACCESS_REQUIRED` would reveal existence to a viewer without discovery permission.
+
+### 5.12 Phase 1 implementation decisions (22 Dec 2026)
+- **D-13 (confirmed locally): persona-scoped telemetry.** `TelemetryStore` has no cross-persona global aggregates; `/metrics?persona=` returns only that simulated role's bounded counts/outcomes/errors/durations and role-scoped recent events, omitting `question_kind` and source/span details for `no_discover`/`discover_only`. Evidence: `tests/test_phase1_telemetry_dashboard.py::test_e2_on_call_restricted_request_then_public_dashboard_no_leak`. A public or discover-only dashboard cannot learn restricted outcomes, question kinds, source details, or existence from aggregates/recent events.
+- **D-14 (confirmed locally): safe citation rendering.** Exact permitted `span_text` is rendered as DOM text (`textContent`) via `addEventListener`, never interpolated into inline JS/HTML; evidence: `test_untrusted_markup_in_passage_preserved_and_not_in_inline_js`.
+- **D-15 (confirmed locally): controlled failure seam.** Required-source failure is injected via internal `api._source_lookup` (no public query/body fault parameter), producing real HTTP `503`, `Outcome.UNAVAILABLE`, exactly one metric event, and one correlated `incident_desk.structured` log line by `request_id`; evidence: `test_e3_api_503_via_controlled_seam_exactly_one_metric_event_and_correlation`.
+- **D-16 (confirmed locally): keep single process for Phase 1.** Named local measurements (`estimates.md §8.8`) show evidence-only warm p95 `4.619 ms`, 8-worker burst `15.099 ms` p95 / `628.3 req/s`, peak traced memory `386.5 KB`, `0` external calls; no Kafka/Redis/vector/graph/model/cache is introduced. Decision changes if hosted measurements of the same named workload exceed `p95 > 2.5 s`, sustained throughput > `600 req/s` with rising queue/latency, unbounded memory growth, or a measured persistence/multi-worker requirement.
+- **Unverified:** GitHub Mermaid rendering of `docs/diagrams/*.mmd` until pushed; hosted/public path, persistence, and model feasibility remain OPEN (O-01/O-05/O-06).

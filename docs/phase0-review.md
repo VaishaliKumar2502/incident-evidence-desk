@@ -1,7 +1,7 @@
 # Phase 0 review: problem, tradeoffs, scope, contradictions, exit checkpoint
 
 **Status:** Phase 0 artifact for Steps 1, 9, 11, 13. Updated 20 Dec 2026 with D-10/D-11/D-12 contract, fixture, cache-correctness, and Phase 1 spike reconciliation.
-**Gate:** documentation artifacts are drafted; Phase 0 is **AWAITING OWNER REVIEW** in the exit checkpoint (§14). No code, no tests, no cache, no measured result exists yet.
+**Gate:** documentation artifacts were drafted 20–21 Dec 2026; owner review remains open in §14. Phase 1 local slice was later executed in isolated `.venv` on 22 Dec 2026 (`49 passed, 1 warning`; `ruff All checks passed!`), but public live path, hosted restart persistence, and real optional-inference account eligibility remain BLOCKED/UNVERIFIED. Historical "no verified test result" statements in this file are dated context, not current local status.
 
 ## Learning resources actually inspected (Part I of the Jam with AI guide)
 
@@ -187,7 +187,7 @@ Teach one card at a time, using the checkout incident, and stop after each one u
 | C-7 | Earlier "final LFU not selected" / "eviction policy not selected" wording vs D-10 | Cache policy appeared undecided while portfolio requires demonstrated LFU | Resolved: D-10 commits to bounded LFU in the serving/reliability phase after baseline; D-10 is a requirement, not an implementation claim. Technology, TTL, capacity, and measured benefit remain OPEN |
 
 ### 13.2 Missing evidence (must not be asserted)
-No measured latency, recall, support score, quota, price, provider eligibility, deployment URL, persistence behavior, cache hit/eviction result, test result, or production SLO exists. LFU is a confirmed requirement but no cache is implemented. RAGAS/Promptfoo/Langfuse artifacts are Phase 8+. The linked Part I videos were not inspected. O-01/O-02/O-03/O-04/O-05/O-06 remain open; O-03 is PROPOSED and awaiting the exact owner visibility decision.
+No measured latency, recall, support score, quota, price, provider eligibility, deployment URL, persistence behavior, cache hit/eviction result, test result, or production SLO exists. LFU is a confirmed requirement but no cache is implemented. RAGAS/Promptfoo/Langfuse artifacts are Phase 8+. The linked Part I videos were not inspected. O-01/O-02/O-04/O-05/O-06 remain open. O-03/P-01 visibility is DECIDED (21 Dec 2026) and must not be re-requested.
 
 ### 13.3 Provisional targets (not promises)
 p95 ≤ 3 s; freshness ≤ 60 s; 0 restricted exposures on synthetic set; 70/30 dev/held-out split; trace retention cap; single-process sufficiency. All recorded as DRAFT in `docs/matrices.md` §7 and `docs/estimates.md`.
@@ -197,11 +197,11 @@ p95 ≤ 3 s; freshness ≤ 60 s; 0 restricted exposures on synthetic set; 70/30 
 | --- | --- | --- | --- | --- |
 | O-01 | Public live FastAPI path: no-charge host, fresh stranger request, no trial/card, cold start, observed response/failure | Owner + Phase 1 E4 | Official-source verification, measured endpoint; replay remains fallback | Deferred → Phase 1 (blocks public claim, not local slice) |
 | O-02 | Course examiner interpretation of where named components run | Owner/instructor | Ask instructor; evidence locally if needed | Deferred |
-| O-03 | Exact permitted discoverable routing-metadata fields | Owner | Decide PROPOSED fields in `decisions.md` §5.5 and [`corpus-blueprint.md`](corpus-blueprint.md) §4 before UI build | Deferred → owner decision at Phase 0 exit |
+| O-03 | Exact permitted discoverable routing-metadata fields | Owner | **DECIDED 21 Dec 2026:** minimal record kind, known/allowed service association, permitted access-request route; no version/window/title/content/approval result; no-discover silence. Apply in build; do not re-request | Closed — owner decided |
 | O-04 | OpenCode coding-model charges | Owner | Check provider terms separately | Deferred |
 | O-05 | Persistence: packaged/derived/runtime data, restart/rebuild, temporary vs persistent public approval/permission edits | Phase 1 E5 | Record fixture behavior and restart evidence | Deferred → Phase 1 |
 | O-06 | Model feasibility: no-charge eligibility, fresh question, quotas/exhaustion, evidence-only/`UNAVAILABLE` behavior | Phase 1 E6 | Official-source verification and recorded run | Deferred → Phase 1 |
-| P-01 | Confirm role/permission fixture values | Owner | Decide with O-03 at exit checkpoint | Deferred (configurable) |
+| P-01 | Role/permission fixture values | Owner | **DECIDED 21 Dec 2026** with O-03 in `docs/phase1-design-decisions.md` §6; enforce server-side as labeled simulation | Closed — owner decided |
 
 ### 13.5 Precise Phase 1 experiments
 1. **E1 — Interval rules:** implement `resolve_owner(events, T)`; tests C2, C3, C15, C16, overlap rejection, correction views. Success: all pass with exact spans.
@@ -232,10 +232,10 @@ p95 ≤ 3 s; freshness ≤ 60 s; 0 restricted exposures on synthetic set; 70/30 
 | Step | Status | Exact file/section | Evidence | Remaining issue |
 | --- | --- | --- | --- | --- |
 | 1 Problem, decision, success, scope | COMPLETE | `docs/phase0-review.md` §1 | Master plan §1–2/§9 (v2.4), D-01–D-12 | Qualitative success until Phase 1 baseline |
-| 2 Stakeholders, journeys | COMPLETE | `docs/matrices.md` §2 | Annex §3 J1–J4, extended J5–J7 | P-01/O-03 exact visibility decision |
+| 2 Stakeholders, journeys | COMPLETE | `docs/matrices.md` §2 | Annex §3 J1–J4, extended J5–J7 | Apply DECIDED O-03/P-01 in build |
 | 3 Scenarios | COMPLETE | `docs/matrices.md` §3 | N/B/X/M/A/K/I/O catalogue incl. P4/A5 | None blocking |
-| 4 Boundary, source inventory | COMPLETE | `docs/matrices.md` §4 + [`docs/corpus-blueprint.md`](corpus-blueprint.md) | Master plan §4/§7, annex §7, planned source IDs and DATA/CACHE boundaries; D-10 cache correctness | O-03 metadata fields proposed, exact owner confirmation pending |
-| 5 Business rules | COMPLETE | `docs/decisions.md` §2/§5 | D-01–D-12, annex §4/§3.5 | P-01/O-03 confirmation |
+| 4 Boundary, source inventory | COMPLETE | `docs/matrices.md` §4 + [`docs/corpus-blueprint.md`](corpus-blueprint.md) | Master plan §4/§7, annex §7, planned source IDs and DATA/CACHE boundaries; D-10 cache correctness | Apply DECIDED O-03 metadata in build |
+| 5 Business rules | COMPLETE | `docs/decisions.md` §2/§5 | D-01–D-12, annex §4/§3.5 | Apply DECIDED P-01/O-03 in build |
 | 6 Functional requirements | COMPLETE | `docs/matrices.md` §6 | Annex §5 FR1–FR14 + FR15–FR18; FR19–FR26 | Status DRAFT/OPEN pending tests; LFU requirement confirmed, not implemented |
 | 7 Nonfunctional requirements | COMPLETE | `docs/matrices.md` §7 | Annex §6 QR1–QR8 + QR09–QR11 | P-02 targets unmeasured; QR-10 OPEN; QR-11 requirement only |
 | 8 Estimates | COMPLETE | `docs/estimates.md` §8.1–8.6 | Arithmetic from labeled assumptions | Replace with measurements Phase 1 |
@@ -245,9 +245,9 @@ p95 ≤ 3 s; freshness ≤ 60 s; 0 restricted exposures on synthetic set; 70/30 
 | 12 Traceability, decision log | COMPLETE | `docs/matrices.md` §12 + `docs/decisions.md` §2 | Need→FR→case→NFR→check; dated D/P/O log | O-01–O-06 remain open/deferred |
 | 13 Review and Phase 1 experiments | COMPLETE | `docs/phase0-review.md` §13 | Contradictions C-1–C-7, E1–E7 plus E8 Phase 2 follow-up, spike ledger | Gate awaits owner review |
 
-**Consistency check (run against artifacts):** journeys J2/J3/J7 match D-01–D-12 and FR-04/06/08/09/11/12/23; acceptance C2/C3/C5/C16 implement D-01; C7/C8/C9/C24a–C24c implement D-04 with exact O-03 visibility still proposed; C10 implements `UNAVAILABLE` with no negative cache; C21/C25 separate matching, pending, and revoked approval; C22/C23 use claim-level statuses and do not treat IC unreachability as `ACCESS_REQUIRED` or `UNAVAILABLE`; the corpus blueprint maps C1–C25 to proposed source IDs without creating records; estimates A1–A5 match corpus/case counts; numeric NFR targets and cache TTL/capacity remain provisional, while bounded LFU is confirmed but not implemented. No step has an unresolved blocking contradiction. Open items are explicitly `DEFERRED → Phase 1` or owner-decision items with owners.
+**Consistency check (run against artifacts):** journeys J2/J3/J7 match D-01–D-12 and FR-04/06/08/09/11/12/23; acceptance C2/C3/C5/C16 implement D-01; C7/C8/C9/C24a–C24c implement D-04 with exact O-03 visibility DECIDED 21 Dec 2026; unsupported requests remain distinct from insufficient accessible evidence; C10 implements `UNAVAILABLE` with no negative cache; C21/C25 separate matching, pending, and revoked approval; C22/C23 use claim-level statuses and do not treat IC unreachability as `ACCESS_REQUIRED` or `UNAVAILABLE`; the corpus blueprint maps C1–C25 to proposed source IDs without creating records; estimates A1–A5 match corpus/case counts; numeric NFR targets (including appended QR-12–QR-16) and cache TTL/capacity remain provisional/unmeasured, while bounded LFU is confirmed but not implemented. No step has an unresolved blocking contradiction. Open items are explicitly `DEFERRED → Phase 1` or owner-decision items with owners.
 
-**Blocker vs deferred:** no workflow blocker; O-03/P-01 are owner decisions required at the Phase 0 exit, not implementation blockers. O-01 blocks only the *public live claim*, O-05 only the persistence claim, and O-06 only the model-feasibility claim; none blocks the local slice. O-02/O-04/P-02 are deferred with owners.
+**Blocker vs deferred:** no workflow blocker; O-03/P-01 are DECIDED and no longer owner decisions to request. O-01 blocks only the *public live claim*, O-05 only the persistence claim, and O-06 only the model-feasibility claim; none blocks the local slice. O-02/O-04/P-02 are deferred with owners.
 
 ### Owner explanations requested before Phase 0 is declared complete
 1. **Blue/Green:** Explain C2, C3, C5, and C16 in one minute: which source settles ownership at each time, and why C5/C16 are not Green.
@@ -257,6 +257,6 @@ p95 ≤ 3 s; freshness ≤ 60 s; 0 restricted exposures on synthetic set; 70/30 
 5. **Request/response contract:** Walk the C22 checkout request from annex §3.5 and corpus blueprint §5: name the claim fields, explain why overall is `NEEDS_REVIEW` while some claims are `ANSWERED`, and state the safe next step.
 6. **LFU concept (D-10):** Using the three-slot checkout passage example in corpus blueprint §8.3, explain what FIFO/LRU/LFU would evict, why TTL and invalidation still matter, and why a cache hit still requires authorization.
 
-**Owner decisions requested at the exit:** confirm or revise O-03/P-01 exact visibility fields and role fixture; acknowledge that E4–E6 remain OPEN and that LFU is a later-phase implementation requirement, not an existing artifact.
+**Owner decisions requested at the exit:** acknowledge that E4–E6 remain OPEN and that LFU is a later-phase implementation requirement, not an existing artifact. O-03/P-01 visibility is already DECIDED and must not be re-requested.
 
-**Gate rule:** Phase 0 is `AWAITING OWNER REVIEW` until the owner answers these prompts, makes the O-03/P-01 decision, and confirms the exit summary. No Phase 1 work starts before that.
+**Gate rule:** Phase 0 is `AWAITING OWNER REVIEW` until the owner confirms the remaining exit summary; O-03/P-01 was decided 21 Dec 2026. A Phase 1 prototype baseline exists but is not verified/complete.

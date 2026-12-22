@@ -1,0 +1,17 @@
+flowchart TB
+  subgraph Process["Single Python process (VERIFIED in local tests; WRITTEN BUT UNVERIFIED on hosted runtime)"]
+    Web["FastAPI / Uvicorn interface<br/>GET / , /dashboard , /metrics ; POST /ask<br/>VERIFIED: local TestClient + uvicorn smoke"]
+    Domain["domain.py: typed AskRequest/AskResponse/Claim/Citation<br/>VERIFIED: unit + API contract tests"]
+    Interp["router.py: deterministic interpreter + trace stages<br/>PROPOSED: richer intent handling in later phases"]
+    AccessC["access.py: PERSONAS + access_decision<br/>VERIFIED: no-discover/discover-only/on-call"]
+    Res["resolvers.py: authority/time/gate reconciliation<br/>VERIFIED: interval/correction/conflict/revocation"]
+    Fix["fixtures.py: 10 in-memory versioned records, 11 spans<br/>VERIFIED: canonical Blue/Green + correction + approvals"]
+    Lex["lexical_baseline.py: derived candidate aid<br/>WRITTEN BUT UNVERIFIED: small 8-case baseline"]
+    Tel["telemetry.py: bounded 200 events, 50 recent/role<br/>VERIFIED: 43 passed"]
+    Log["structured stdout JSON log incident_desk.structured<br/>VERIFIED: correlation by request_id, no raw question"]
+  end
+
+  Web --> Domain --> Interp --> AccessC --> Res --> Fix
+  Interp -. candidate aid .-> Lex
+  Web --> Tel
+  Web --> Log

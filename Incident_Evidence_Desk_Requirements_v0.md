@@ -1,7 +1,7 @@
 # Incident Evidence Desk — Phase 0 requirements workshop
 
 **Date:** 19 December 2026; updated 20 December 2026 for D-10/D-11/D-12 and the logical contract  
-**Status:** Phase 0 baseline for review; owner accepted business decisions 1–3 and the live public demo target on 19 December 2026. Hosting, persistence, inference provider, and cache implementation findings are intentionally OPEN or deferred. This is the requirements annex to `Incident_Evidence_Desk_Master_Plan.md`, not a second source of truth. Project behavior and course obligations remain governed by the master plan and original course scenario respectively. No implementation has been completed.
+**Status:** Phase 0 baseline for review; owner accepted business decisions 1–3 and the live public demo target on 19 December 2026. Hosting, persistence, inference provider, and cache implementation findings are intentionally OPEN or deferred. This is the requirements annex to `Incident_Evidence_Desk_Master_Plan.md`, not a second source of truth. Project behavior and course obligations remain governed by the master plan and original course scenario respectively. A minimal Phase 1 FastAPI prototype exists as an unverified baseline; no verified test result, deployment, cache, or measured feasibility result is claimed.
 
 ## 1. One-minute problem statement
 
@@ -26,7 +26,7 @@ At a fictional SaaS company, an on-call engineer investigating an incident must 
 
 ### J1 — Understand an incident
 
-1. Engineer opens incident `INC-104` with checkout failures at 02:14 EU time. UI shows reported symptom, time and fictional context.
+1. Engineer opens incident `INC-104` with checkout failures at 2026-03-01T02:14:00Z in the EU region. UI shows reported symptom, time and fictional context.
 2. Engineer asks “What is affected?” Assistant states checkout is **observed failing** using an alert span. Payments is an **upstream cause to investigate** if a sourced dependency supports it; it is not labeled failing.
 3. Engineer asks “What else may be affected?” Assistant lists downstream services as **potentially affected** only when sourced dependency edges support them.
 4. Engineer opens each citation and sees its precise excerpt, version, observed/effective time and source type.
@@ -55,7 +55,7 @@ At a fictional SaaS company, an on-call engineer investigating an incident must 
 
 ### 3.5 Phase 0 logical request/response contract (final API schema in Phase 1)
 
-**User provides:** `question`; `incident_id`; `service_id` if not inherited; `incident_time` with explicit timezone; simulated `viewer`; optional `view` of `as_known_at_T` or `as_known_now`; for an action proposed now, an explicit `action_time` and `proposed_action`. The server determines live/replay/evidence-only mode and enforces the simulated role; a browser value cannot grant access.
+**User provides:** `question` (required) via `POST /ask`; optional visible context `incident_id`, `service_id` if not inherited, `incident_time` with explicit timezone, simulated `viewer`, optional `view` of `as_known_at_T` or `as_known_now`, and for an action proposed now an explicit `action_time` and `proposed_action`. A question-only `/ask` request is valid. The server determines live/replay/evidence-only mode and enforces the simulated role; a browser value cannot grant access.
 
 **Context inheritance:** an open incident may supply `incident_id`, `service_id`, `incident_time`, and region when unambiguous. Ask for clarification when the service reference is ambiguous, the time is absent or has two plausible interpretations, the view is missing for a historical claim, or the proposed action is unspecified. Do not default owner-at-T to “now.” For “what may I do now,” use the stated or session `action_time` with timezone and label it as advice-now.
 
@@ -68,7 +68,7 @@ At a fictional SaaS company, an on-call engineer investigating an incident must 
 | Edge condition | Required response | Safe next step |
 | --- | --- | --- |
 | Unknown or ambiguous service | Clarification prompt when inherited context is ambiguous; generic `INSUFFICIENT_EVIDENCE` when the named service is outside the corpus | Confirm service ID or choose an incident from the workspace; no existence claim about restricted records |
-| Unsupported question class | `INSUFFICIENT_EVIDENCE` for the requested claim plus the supported question classes | Rephrase as a supported class |
+| Unsupported question class | `UNSUPPORTED_REQUEST` (or explicit unsupported handling) with supported classes; do not mislabel as missing evidence | Rephrase as a supported class |
 | Missing or ambiguous time | Clarification prompt; if a time-dependent answer is forced, `INSUFFICIENT_EVIDENCE` for that claim | Supply incident/action time with timezone |
 | Question outside corpus | Generic `INSUFFICIENT_EVIDENCE`; never “no record exists” | Ask for a source/incident in the synthetic corpus |
 | Discover=yes/read=no | `ACCESS_REQUIRED` with approved wording and only confirmed O-03 routing metadata | Contact incident commander or authorized expert |
@@ -79,8 +79,8 @@ At a fictional SaaS company, an on-call engineer investigating an incident must 
 ```text
 question: "What can I do now for checkout in INC-104?"
 incident_id: INC-104; service_id: checkout
-incident_time: 2026-12-20T02:14:00+01:00
-action_time: 2026-12-20T02:30:00+01:00
+incident_time: 2026-03-01T02:14:00Z
+action_time: 2026-03-01T02:30:00Z
 viewer: simulated_on_call; view: as_known_now
 ```
 
@@ -190,7 +190,7 @@ Each later test case gets `viewer`, `incident_time`, expected source span IDs, e
 
 ## 9. Phase 0 completion gate and today's decisions
 
-The phase is complete when (1) the owner agrees on the primary user and risk; (2) J1–J7 and the product boundary are understandable; (3) provisional B1–B7 are accepted or revised; (4) FR-01–FR-26, QR-01–QR-11 and the extended C1–C25 ledger in `docs/matrices.md` are reviewable; (5) the §3.5 request/response contract and C22 walkthrough are explainable; (6) the public live-versus-replay promise is accurately stated; and (7) unknown numerical targets, exact O-03/P-01 visibility, course interpretation, cache TTL/capacity, and E4–E6 findings are logged rather than invented. Architecture selection, LFU implementation, and metric results are later-phase work, not hidden Phase 0 requirements.
+The phase is complete when (1) the owner agrees on the primary user and risk; (2) J1–J7 and the product boundary are understandable; (3) provisional B1–B7 are accepted or revised; (4) FR-01–FR-26, QR-01–QR-16 and the extended C1–C25 ledger in `docs/matrices.md` are reviewable; (5) the §3.5 request/response contract and C22 walkthrough are explainable; (6) the public live-versus-replay promise is accurately stated; and (7) unknown numerical targets, course interpretation, cache TTL/capacity, and E4–E6 findings are logged rather than invented; O-03/P-01 visibility is DECIDED and must not be re-requested. Architecture selection, LFU implementation, and metric results are later-phase work, not hidden Phase 0 requirements.
 
 **Decisions for owner:**
 
@@ -213,4 +213,4 @@ The phase is complete when (1) the owner agrees on the primary user and risk; (2
 
 **Selected product target:** B (live FastAPI on a free Python host) plus an always-accessible static case workspace and recorded fallback. Test C if startup or hosting limits obstruct the experience, but a second public runtime must be labeled and checked against the same fixtures. Do not assert that any free-tier provider offers production uptime or that a recorded replay is a live request. The exact provider and architecture remain a Phase 1 engineering choice pending eligibility, quota and behavior tests. Employer postings request engineering and evaluation capabilities; they do not prescribe one hosting provider or demonstrate a universal recruiter preference.
 
-**Open for later measurement:** exact latency/freshness targets, actual deployment platform, persistence/restart behavior, model quality and quotas/quota exhaustion, effective sample sizes, cache TTL/capacity/hit-rate benefit, course examiner's interpretation of where named tools must run, and exact O-03/P-01 visibility fields. Do not claim these have been verified.
+**Open for later measurement:** exact latency/freshness targets, actual deployment platform, persistence/restart behavior, model quality and quotas/quota exhaustion, effective sample sizes, cache TTL/capacity/hit-rate benefit, course examiner's interpretation of where named tools must run, and new QR-12–QR-16 measurements. O-03/P-01 visibility is decided, not an open item. Do not claim these have been verified.

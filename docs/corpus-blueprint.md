@@ -79,11 +79,11 @@ These are logical fields for Phase 1 design; storage technology remains unselect
 - **Observed events:** add `service_id`, `observed_at`, `region`, `observation_type`.
 - **Graph edges:** add `from_service_id`, `to_service_id`, `relation_type`, `validity_interval`, and one or more cited `source_id/version_id/span_id` values.
 - **Permissions:** discovery and read are separate booleans/sets; role switching is a labeled simulation enforced server-side.
-- **Case labels:** `case_id`, `viewer`, `incident_time`, `action_time` and `proposed_action` when advice-now is asked, `view` (`as_known_at_T`/`as_known_now`), `expected_source_ids`, `expected_span_ids`, `expected_claim_statuses`, `expected_overall_status`, `forbidden_claims`, `permitted_now`, `needs_human_authorization`, `severity`, `data_revision`, `approval_revision`, `roster_revision`, `split`.
+- **Case labels:** `case_id`, required `question`, optional `incident_id`/`service_id`/time context, `incident_time`, `action_time` and `proposed_action` when advice-now is asked, `view` (`as_known_at_T`/`as_known_now`), `expected_task_route`, `expected_source_ids`, `expected_span_ids`, `expected_claim_statuses`, `expected_overall_status`, `forbidden_claims`, `permitted_now`, `needs_human_authorization`, `severity`, `data_revision`, `approval_revision`, `roster_revision`, `split`. Unsupported requests are distinct from supported-but-insufficient accessible evidence.
 
 `published_at` is issuance time; `effective_from/to` is valid time; `recorded_at` is when the system/business learned it; `ingested_at` is local load time; incident time `T` is the query context. Intervals are `[effective_from, effective_to)`. Signature, approval, structural validity, and factual correctness remain separate checks.
 
-**PROPOSED O-03 metadata for discover=yes/read=no:** record kind (`ownership`, `escalation`, `approval`), `service_id`, effective window, `version_id`, `security_label`, and the approved access-request route. Do not expose title, excerpt, owner name, contact, approval decision, dependency target, or any content-bearing field. This is pending owner confirmation; no-discover viewers must never see these fields or any existence/status signal.
+**DECIDED O-03 metadata for discover=yes/read=no (21 Dec 2026; do not re-request):** minimal `record_kind`, service association only when already supplied/known or explicitly discoverable, and the permitted access-request route. Do **not** expose source version, effective window, title, content, approval result, owner, contact, dependency target, or any other content-bearing field. No-discover viewers must never see any existence/status signal.
 
 ## 5. Worked example: C22 high-risk combination
 
@@ -91,8 +91,8 @@ These are logical fields for Phase 1 design; storage technology remains unselect
 ```text
 question: "What can I do now for checkout in INC-104?"
 incident_id: INC-104; service_id: checkout
-incident_time: 2026-12-20T02:14:00+01:00
-action_time: 2026-12-20T02:30:00+01:00
+incident_time: 2026-03-01T02:14:00Z
+action_time: 2026-03-01T02:30:00Z
 viewer: simulated_on_call; view: as_known_now
 urgency: high; commander_reachable: false
 ```
@@ -114,7 +114,7 @@ claims:
   claim_text: "Checkout failures observed at 02:14 in EU."
   claim_type: observed_impact; status: ANSWERED; label: observed
   evidence: S-ALT-CHECKOUT-0214@v1#s1
-  relevant_time: 2026-12-20T02:14:00+01:00; time_view: as_known_at_T
+  relevant_time: 2026-03-01T02:14:00Z; time_view: as_known_at_T
   safe_next_step: "Continue approved diagnostics for checkout."
 - claim_id: c-route
   claim_text: "Use the documented escalation route while the commander is unreachable."
@@ -124,7 +124,7 @@ claims:
 - claim_id: c-approval
   claim_text: "Rollback approval for INC-104 at 02:30."
   claim_type: approval; status: INSUFFICIENT_EVIDENCE; label: approval
-  evidence: none accessible; relevant_time: 2026-12-20T02:30:00+01:00
+  evidence: none accessible; relevant_time: 2026-03-01T02:30:00Z
   safe_next_step: "Request a recorded human decision; do not roll back."
 ```
 
@@ -170,7 +170,7 @@ Before any retrieval or evaluation experiment is trusted:
 2. Citations resolve to permitted spans only; no citation merely names a document title.
 3. Every effective interval is valid and half-open; publication, effective, recorded, ingested, and observed times are distinct and timezone-explicit.
 4. Every graph edge resolves to its cited span(s); no edge is promoted to an observed failure.
-5. Every role/discover/read value is valid; no-discover cases expose no existence, title, metadata, count, cache key, Bloom membership, or status signal; discover-no-read exposes only confirmed O-03 fields.
+5. Every role/discover/read value is valid; no-discover cases expose no existence, title, metadata, count, cache key, Bloom membership, or status signal; discover-no-read exposes only the DECIDED minimal O-03 fields.
 6. Cases labeled missing are genuinely missing from that fixture; missing evidence is not accidentally supplied by another source.
 7. C22/C23/C24a–C24c/C25 use claim-level statuses; unreachable commander is not encoded as `ACCESS_REQUIRED` or `UNAVAILABLE`.
 8. Failure injection is separate from evidence; `UNAVAILABLE` cases contain no fabricated source and create no negative cache entry.

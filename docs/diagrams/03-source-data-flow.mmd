@@ -1,0 +1,15 @@
+flowchart TD
+  A["Signed/approved source authorities<br/>fixtures.py: 10 records, 11 spans<br/>VERIFIED: test_phase1_core.py"]
+  B["Ownership intervals [start,end)<br/>effective_from/effective_to, supersedes_version_id<br/>VERIFIED: Blue/Green boundary, Inventory correction"]
+  C["Alerts (+-10 min window), Runbooks (signed+approved only)<br/>malicious v4-malicious ignored<br/>VERIFIED: test_phase1_api_contract.py"]
+  D["Approval grant + signed revocation<br/>incident/action/time match<br/>VERIFIED: tests/test_main.py, test_phase1_core.py"]
+  E["Derived lexical candidate ranking<br/>lexical_baseline.py: token overlap only<br/>WRITTEN BUT UNVERIFIED: E7 8-case recall"]
+  F["Claim + Citation(source_id, version_id, span_id, exact span_text)<br/>VERIFIED: test_phase1_telemetry_dashboard.py::test_citation_exact_span_text_returned_and_hidden_from_no_discover"]
+  G["Persona-scoped response + dashboard<br/>VERIFIED: E2 nonleakage tests"]
+
+  A --> B --> F
+  A --> C --> F
+  A --> D --> F
+  A -. derived, never authority .-> E
+  E -. candidate aid; must pass access+authority .-> F
+  F --> G

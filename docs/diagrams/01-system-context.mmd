@@ -1,0 +1,14 @@
+flowchart LR
+  Interviewer["Portfolio interviewer<br/>client-selected demo_persona<br/>NOT authentication<br/>VERIFIED: tests/test_main.py::test_role_gate_demo_persona_is_not_auth"]
+  Browser["Browser demo page<br/>GET / , GET /dashboard<br/>VERIFIED: tests/test_phase1_telemetry_dashboard.py::test_demo_page_and_dashboard_served_and_fresh_request_changes_diagnostics"]
+  API["FastAPI app<br/>incident_desk.api:app<br/>VERIFIED: 43 passed, 0 failed"]
+  Router["Deterministic interpreter + router<br/>PROPOSED: broader intent coverage<br/>VERIFIED: current Phase 1 intents"]
+  Access["Persona access gate<br/>no_discover / discover_only / on_call<br/>VERIFIED: tests/test_main.py, test_phase1_api_contract.py"]
+  Authorities["Signed / approved source authorities<br/>fixtures.py: versioned ownership, alerts, runbooks, approvals<br/>VERIFIED: tests/test_phase1_core.py"]
+  Derived["Derived interfaces (in-process only)<br/>lexical_baseline.py candidate aid, NOT authority<br/>WRITTEN BUT UNVERIFIED: recall over larger corpus"]
+  Telemetry["Per-persona bounded in-memory telemetry + structured log<br/>VERIFIED: tests/test_phase1_telemetry_dashboard.py"]
+
+  Interviewer --> Browser --> API
+  API --> Router --> Access --> Authorities
+  Router -. candidate aid only .-> Derived
+  API --> Telemetry

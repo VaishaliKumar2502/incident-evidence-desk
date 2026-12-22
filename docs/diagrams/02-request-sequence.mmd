@@ -1,0 +1,20 @@
+sequenceDiagram
+  autonumber
+  participant U as Interviewer/client<br/>demo_persona selected (not auth)
+  participant A as POST /ask (api.py)
+  participant R as handle_request (router.py)
+  participant S as In-memory fixture records
+  participant G as access.py + resolvers.py
+  participant T as TelemetryStore + structured log
+
+  U->>A: POST /ask (bounded question + explicit context)
+  A->>A: validate timestamps/body (422 invalid_timestamp)
+  A->>R: handle_request(req, trace, controlled source_lookup seam)
+  R->>R: interpret -> access -> fetch -> authority/time -> build
+  R->>S: fetch versioned records (0 external calls)
+  R->>G: persona gate + interval/correction/signature/revocation checks
+  G-->>R: Claim(s) with exact citations or denied/unavailable
+  R-->>A: AskResponse + stages trace
+  A-->>T: record once per request, persona-scoped aggregates + JSON log
+  A-->>U: 200 / 422 / 503 with request_id + redacted diagnostics
+  Note over U,T: E3 VERIFIED: injected source failure -> HTTP 503,<br/>one metric event, same request_id in trace/log
