@@ -1,0 +1,1 @@
+{"source_id":"REG-CHECKOUT","version_id":"v2","span_id":"owner_row","service":"checkout","owner":"Team Green","recorded_at_utc":"2026-03-01T02:55:00Z","effective_from_utc":"2026-03-01T03:00:00Z","effective_to_utc":null,"arrived_at_utc":"2026-03-01T03:06:00Z","duplicate_of":"data/corpus/base/registry/checkout_ownership_v2.csv"}

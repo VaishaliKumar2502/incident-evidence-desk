@@ -1,0 +1,2 @@
+source_id,version_id,span_id,service,owner,recorded_at_utc,effective_from_utc,effective_to_utc,status,approved,signature_valid,source_system,locator
+REG-CHECKOUT,v99,owner_row,checkout,Team Purple,2026-03-01T02:56:00Z,2026-03-01T02:30:00Z,2026-03-01T04:00:00Z,active,true,true,registry-export,row:1

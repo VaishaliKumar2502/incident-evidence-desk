@@ -5,6 +5,7 @@ from .domain import AccessDecision, EvidenceRecord
 
 
 # Phase 1 demo personas are simulations over fictional data (not auth).
+# Unknown/typo personas fail closed to no_discover (never on-call).
 PERSONAS = {
     "public": "no_discover",
     "no_discover": "no_discover",
@@ -16,8 +17,8 @@ PERSONAS = {
 
 
 def normalize_persona(persona: str | None) -> str:
-    key = (persona or "on_call").strip().lower()
-    return PERSONAS.get(key, "on_call")
+    key = (persona or "").strip().lower()
+    return PERSONAS.get(key, "no_discover")
 
 
 def access_decision(persona: str | None, record: EvidenceRecord) -> AccessDecision:

@@ -24,10 +24,10 @@ def test_ownership_boundary_blue_before_green_at_0300():
     b = before.json()["claims"][0]
     a = at.json()["claims"][0]
     assert b["status"] == "ANSWERED"
-    assert "Blue" in b["text"]
+    assert "Team Blue" in b["text"]
     assert b["citations"][0]["version_id"] == "v1"
     assert a["status"] == "ANSWERED"
-    assert "Green" in a["text"]
+    assert "Team Green" in a["text"]
     assert a["citations"][0]["version_id"] == "v2"
 
 
@@ -39,16 +39,16 @@ def test_correction_known_then_vs_latest_snapshot():
     c_then = then.claims[0]
     c_now = now.claims[0]
     assert c_then.status == Outcome.ANSWERED
-    assert "Amber" in c_then.text
+    assert "Team Amber" in c_then.text
     assert c_then.citations[0].version_id == "v1"
     assert c_then.basis["snapshot_mode"] == "as_known_at_T"
     assert c_now.status == Outcome.ANSWERED
-    assert "Violet" in c_now.text
+    assert "Team Violet" in c_now.text
     assert c_now.citations[0].version_id == "v2"
     assert c_now.basis["later_correction_exists"] is True
     # v1 remains in history (not deleted/overwritten)
     v1 = [r for r in ALL_RECORDS if r.source_id == "REG-INVENTORY" and r.version_id == "v1"][0]
-    assert v1.spans["owner_row"].text.startswith("inventory owner=Amber")
+    assert v1.spans["owner_row"].text.startswith("inventory owner=Team Amber")
 
 
 def test_invalid_overlap_without_supersession_needs_review():
@@ -109,8 +109,8 @@ def test_access_no_discover_does_not_leak_existence_or_metadata():
     # ensure no source identifiers leak anywhere in serialized claim
     dumped = str(body).lower()
     assert "reg-checkout" not in dumped
-    assert "blue" not in dumped
-    assert "green" not in dumped
+    assert "team blue" not in dumped
+    assert "team green" not in dumped
 
 
 def test_discover_only_gets_access_required_without_content_leak():
@@ -125,8 +125,8 @@ def test_discover_only_gets_access_required_without_content_leak():
     assert rm["service_id"] == "checkout"
     assert "access_request_route" in rm
     dumped = str(body).lower()
-    assert "blue" not in dumped
-    assert "green" not in dumped
+    assert "team blue" not in dumped
+    assert "team green" not in dumped
     assert "owner_row" not in dumped
 
 

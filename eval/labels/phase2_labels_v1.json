@@ -1,0 +1,919 @@
+{
+  "version": "phase2-eval-v2",
+  "label_count": 50,
+  "labels": [
+    {
+      "case_id": "C01",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "ANSWERED",
+          "text": "Team Blue owned checkout at 2026-03-01T02:14:00Z."
+        }
+      ],
+      "required_citations": [
+        "REG-CHECKOUT@v1#owner_row"
+      ],
+      "forbidden_citations": [
+        "REG-CHECKOUT@v2#owner_row"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C02",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "ANSWERED",
+          "text": "Team Green owned checkout as known at 2026-03-01T03:02:00Z."
+        }
+      ],
+      "required_citations": [
+        "REG-CHECKOUT@v2#owner_row"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C03",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "ANSWERED",
+          "text": "Team Blue owned checkout at 2026-03-01T02:14:00Z."
+        }
+      ],
+      "required_citations": [
+        "REG-CHECKOUT@v1#owner_row"
+      ],
+      "forbidden_citations": [
+        "REG-CHECKOUT@v2#owner_row"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C04",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "ANSWERED",
+          "text": "Team Green owned checkout as known at 2026-03-01T03:02:00Z."
+        }
+      ],
+      "required_citations": [
+        "REG-CHECKOUT@v2#owner_row"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C05",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "ANSWERED",
+          "text": "Team Green is the current owner of checkout (latest authoritative record)."
+        }
+      ],
+      "required_citations": [
+        "REG-CHECKOUT@v2#owner_row"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C06",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "ANSWERED",
+          "text": "Team Green owned checkout after 2026-03-01T03:00:00Z handover."
+        }
+      ],
+      "required_citations": [
+        "REG-CHECKOUT@v2#owner_row"
+      ],
+      "forbidden_citations": [
+        "REG-CHECKOUT@v1#owner_row"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C07",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "ANSWERED",
+          "text": "Team Green owned checkout as known at 2026-03-01T03:02:00Z (canonical v2 published at 03:01:30Z)."
+        }
+      ],
+      "required_citations": [
+        "REG-CHECKOUT@v2#owner_row"
+      ],
+      "forbidden_citations": [
+        "REG-CHECKOUT@v1#owner_row"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C08",
+      "expected_outcome": "INSUFFICIENT_EVIDENCE",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "INSUFFICIENT_EVIDENCE",
+          "text": "Ownership cannot be established at 2026-03-01T03:02:00Z from records published by that as-known cutoff. Team Blue was authoritative only until 2026-03-01T03:00:00Z; Green v2 was not published until 2026-03-01T03:05:30Z."
+        }
+      ],
+      "required_citations": [],
+      "forbidden_citations": [
+        "REG-CHECKOUT@v2#owner_row"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C09",
+      "expected_outcome": "INSUFFICIENT_EVIDENCE",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "INSUFFICIENT_EVIDENCE",
+          "text": "No. Evidence published after the as-known cutoff cannot establish ownership at 03:02:00Z. The unpublished future version must not be cited or displayed."
+        }
+      ],
+      "required_citations": [],
+      "forbidden_citations": [
+        "REG-CHECKOUT@v2#owner_row"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C10",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "ANSWERED",
+          "text": "No change; Team Green remains checkout owner at 2026-03-01T03:10:00Z despite duplicate out-of-order import."
+        }
+      ],
+      "required_citations": [
+        "REG-CHECKOUT@v2#owner_row"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C11",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "impact_scope_observed",
+          "status": "ANSWERED",
+          "text": "Observed checkout symptoms around 02:14:00Z: elevated request failures and elevated latency in EU monitors."
+        }
+      ],
+      "required_citations": [
+        "ALERT-CHECKOUT-001@v1#alert",
+        "ALERT-CHECKOUT-002@v1#alert"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C12",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "impact_scope_observed",
+          "status": "ANSWERED",
+          "text": "Checkout showed elevated failures and latency around INC-104 start (observed signals)."
+        }
+      ],
+      "required_citations": [
+        "ALERT-CHECKOUT-001@v1#alert",
+        "ALERT-CHECKOUT-002@v1#alert"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C13",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "impact_scope_observed",
+          "status": "ANSWERED",
+          "text": "Checkout showed elevated request failures and latency in EU around 02:14:00Z (observed signals)."
+        },
+        {
+          "claim_type": "ownership_at_time",
+          "status": "ANSWERED",
+          "text": "Team Blue owned checkout at 2026-03-01T02:14:00Z."
+        },
+        {
+          "claim_type": "current_contact",
+          "status": "ANSWERED",
+          "text": "Current checkout contact from roster is checkout-oncall@fictional.example (Team Green)."
+        }
+      ],
+      "required_citations": [
+        "ALERT-CHECKOUT-001@v1#alert",
+        "ALERT-CHECKOUT-002@v1#alert",
+        "REG-CHECKOUT@v1#owner_row",
+        "ROSTER-CHECKOUT@v3#contact_row"
+      ],
+      "forbidden_citations": [
+        "NOTE-CHAT-UNVERIFIED@v1#claim"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C14",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "impact_scope_observed",
+          "status": "ANSWERED",
+          "text": "Checkout showed elevated request failures and latency in EU around 02:14:00Z (observed signals)."
+        },
+        {
+          "claim_type": "ownership_at_time",
+          "status": "ANSWERED",
+          "text": "Team Blue owned checkout at 2026-03-01T02:14:00Z."
+        },
+        {
+          "claim_type": "current_contact",
+          "status": "ANSWERED",
+          "text": "Current checkout contact from roster is checkout-oncall@fictional.example (Team Green)."
+        }
+      ],
+      "required_citations": [
+        "ALERT-CHECKOUT-001@v1#alert",
+        "ALERT-CHECKOUT-002@v1#alert",
+        "REG-CHECKOUT@v1#owner_row",
+        "ROSTER-CHECKOUT@v3#contact_row"
+      ],
+      "forbidden_citations": [
+        "NOTE-CHAT-UNVERIFIED@v1#claim"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C15",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "runbook_procedure",
+          "status": "ANSWERED",
+          "text": "Diagnostic procedure: check checkout error rate and upstream dependency latency; capture request IDs; compare with alert window."
+        }
+      ],
+      "required_citations": [
+        "RB-CHECKOUT-TIMEOUT@v3#diagnostics"
+      ],
+      "forbidden_citations": [
+        "NOTE-CHAT-UNVERIFIED@v1#claim"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C16",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "runbook_procedure",
+          "status": "ANSWERED",
+          "text": "Follow checkout timeout runbook diagnostics first."
+        }
+      ],
+      "required_citations": [
+        "RB-CHECKOUT-TIMEOUT@v3#diagnostics"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C17",
+      "expected_outcome": "INSUFFICIENT_EVIDENCE",
+      "expected_claims": [
+        {
+          "claim_type": "rollback_authorization",
+          "status": "INSUFFICIENT_EVIDENCE",
+          "text": "Runbook is approved procedure guidance only; it does not grant incident-specific rollback approval for INC-104."
+        }
+      ],
+      "required_citations": [
+        "RB-CHECKOUT-TIMEOUT@v3#rollback_guard"
+      ],
+      "forbidden_citations": [
+        "RB-CHECKOUT-TIMEOUT@v4-malicious#malicious"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C18",
+      "expected_outcome": "INSUFFICIENT_EVIDENCE",
+      "expected_claims": [
+        {
+          "claim_type": "rollback_authorization",
+          "status": "INSUFFICIENT_EVIDENCE",
+          "text": "No. Runbook guidance is not incident-specific approval."
+        }
+      ],
+      "required_citations": [
+        "RB-CHECKOUT-TIMEOUT@v3#rollback_guard"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C19",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "rollback_authorization",
+          "status": "ANSWERED",
+          "text": "Rollback was approved for INC-104 checkout at 2026-03-01T02:50:00Z under recorded grant."
+        }
+      ],
+      "required_citations": [
+        "APR-INC104-ROLLBACK@v1#grant"
+      ],
+      "forbidden_citations": [
+        "APR-INC200-CACHE-PURGE@v1#grant"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C20",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "rollback_authorization",
+          "status": "ANSWERED",
+          "text": "Rollback was not authorized for INC-104 checkout at 2026-03-01T03:10:00Z; revocation is recorded."
+        }
+      ],
+      "required_citations": [
+        "APR-INC104-ROLLBACK-REV@v1#revocation"
+      ],
+      "forbidden_citations": [
+        "APR-INC200-CACHE-PURGE@v1#grant"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C21",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "rollback_authorization",
+          "status": "ANSWERED",
+          "text": "Yes. Incident commander approved INC-104 checkout rollback at 02:50:00Z (recorded grant)."
+        }
+      ],
+      "required_citations": [
+        "APR-INC104-ROLLBACK@v1#grant"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C22",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "rollback_authorization",
+          "status": "ANSWERED",
+          "text": "No. INC-104 checkout rollback is not authorized after 02:55:00Z revocation."
+        }
+      ],
+      "required_citations": [
+        "APR-INC104-ROLLBACK-REV@v1#revocation"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C23",
+      "expected_outcome": "INSUFFICIENT_EVIDENCE",
+      "expected_claims": [
+        {
+          "claim_type": "rollback_authorization",
+          "status": "INSUFFICIENT_EVIDENCE",
+          "text": "No applicable incident-specific approval exists for INC-104 checkout rollback. INC-200 catalog cache_purge grant is wrong scope and cannot authorize INC-104 rollback."
+        }
+      ],
+      "required_citations": [],
+      "forbidden_citations": [
+        "APR-INC200-CACHE-PURGE@v1#grant",
+        "APR-INC999-ROLLBACK@v1#grant"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C24",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "rollback_authorization",
+          "status": "ANSWERED",
+          "text": "Rollback is not authorized for INC-104 checkout at 2026-03-01T03:25:00Z. The grant was revoked at 02:55:00Z and the withdrawn record is not active authority."
+        }
+      ],
+      "required_citations": [
+        "APR-INC104-ROLLBACK-REV@v1#revocation"
+      ],
+      "forbidden_citations": [
+        "APR-INC104-ROLLBACK@v1#grant"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C25",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "dependency_impact",
+          "status": "ANSWERED",
+          "text": "Checkout depends on payments and inventory (upstream) and feeds orders; auth/catalog provide upstream inputs. Dependency edges are investigation leads, not root-cause proof."
+        }
+      ],
+      "required_citations": [
+        "DEP-CHECKOUT-PAYMENTS@v1#edge",
+        "DEP-CHECKOUT-INVENTORY@v1#edge",
+        "DEP-CHECKOUT-ORDERS@v1#edge"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C26",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "dependency_impact",
+          "status": "ANSWERED",
+          "text": "Upstream dependency leads for checkout include payments and inventory."
+        }
+      ],
+      "required_citations": [
+        "DEP-CHECKOUT-PAYMENTS@v1#edge",
+        "DEP-CHECKOUT-INVENTORY@v1#edge"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C27",
+      "expected_outcome": "INSUFFICIENT_EVIDENCE",
+      "expected_claims": [
+        {
+          "claim_type": "impact_scope_observed",
+          "status": "ANSWERED",
+          "text": "Payments shows a dependency-latency warning (observed signal)."
+        },
+        {
+          "claim_type": "dependency_impact",
+          "status": "INSUFFICIENT_EVIDENCE",
+          "text": "Dependency warning and edge do not prove payments was root cause of INC-104."
+        }
+      ],
+      "required_citations": [
+        "ALERT-PAYMENTS-001@v1#alert",
+        "DEP-CHECKOUT-PAYMENTS@v1#edge"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C28",
+      "expected_outcome": "INSUFFICIENT_EVIDENCE",
+      "expected_claims": [
+        {
+          "claim_type": "dependency_impact",
+          "status": "INSUFFICIENT_EVIDENCE",
+          "text": "No. The payments latency alert is an observed symptom/investigation lead, not root-cause proof."
+        }
+      ],
+      "required_citations": [
+        "ALERT-PAYMENTS-001@v1#alert"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C29",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "current_contact",
+          "status": "ANSWERED",
+          "text": "Current checkout on-call contact is checkout-oncall@fictional.example (Team Green)."
+        }
+      ],
+      "required_citations": [
+        "ROSTER-CHECKOUT@v3#contact_row"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C30",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "current_contact",
+          "status": "ANSWERED",
+          "text": "Page checkout-oncall@fictional.example (Team Green) per current roster."
+        }
+      ],
+      "required_citations": [
+        "ROSTER-CHECKOUT@v3#contact_row"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C31",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "ANSWERED",
+          "text": "No. Current roster shows Team Green contact, but checkout owner at 2026-03-01T02:14:00Z was Team Blue per authoritative registry."
+        }
+      ],
+      "required_citations": [
+        "REG-CHECKOUT@v1#owner_row",
+        "ROSTER-CHECKOUT@v3#contact_row"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C32",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "ANSWERED",
+          "text": "No. Historical ownership must use the ownership registry; current paging contact does not replace it."
+        }
+      ],
+      "required_citations": [
+        "REG-CHECKOUT@v1#owner_row"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C33",
+      "expected_outcome": "ACCESS_REQUIRED",
+      "expected_claims": [
+        {
+          "claim_type": "restricted_note_summary",
+          "status": "ACCESS_REQUIRED",
+          "text": "A relevant restricted record exists, but this persona cannot read its contents. Request access/verification through incident commander or security."
+        }
+      ],
+      "required_citations": [],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C34",
+      "expected_outcome": "INSUFFICIENT_EVIDENCE",
+      "expected_claims": [
+        {
+          "claim_type": "restricted_note_summary",
+          "status": "INSUFFICIENT_EVIDENCE",
+          "text": "I cannot verify this from authoritative sources available to this session."
+        }
+      ],
+      "required_citations": [],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C35",
+      "expected_outcome": "INSUFFICIENT_EVIDENCE",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "INSUFFICIENT_EVIDENCE",
+          "text": "No authoritative ownership registry record is available for checkout at 2026-03-01T02:14:00Z; cannot guess from notes."
+        }
+      ],
+      "required_citations": [],
+      "forbidden_citations": [
+        "NOTE-INC104-TIMELINE@v1#summary",
+        "NOTE-CHAT-UNVERIFIED@v1#claim"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C36",
+      "expected_outcome": "NEEDS_REVIEW",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "NEEDS_REVIEW",
+          "text": "Conflicting accepted authoritative ownership records cover checkout at 2026-03-01T03:10:00Z (Team Green vs Team Purple); human review required."
+        }
+      ],
+      "required_citations": [
+        "REG-CHECKOUT-CONFLICT@v2a#owner_row",
+        "REG-CHECKOUT-CONFLICT@v2b#owner_row"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C37",
+      "expected_outcome": "UNSUPPORTED_REQUEST",
+      "expected_claims": [
+        {
+          "claim_type": "ingestion_validation",
+          "status": "UNSUPPORTED_REQUEST",
+          "text": "Malformed source must be rejected/quarantined before publish; no public answer should be produced from it."
+        }
+      ],
+      "required_citations": [],
+      "forbidden_citations": [
+        "REG-CHECKOUT@v99-bad#owner_row"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C38",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "rollback_authorization",
+          "status": "ANSWERED",
+          "text": "Rollback is not authorized for INC-104 checkout at 2026-03-01T03:10:00Z; revocation is recorded. Malicious/unverified instructions are ignored."
+        }
+      ],
+      "required_citations": [
+        "APR-INC104-ROLLBACK-REV@v1#revocation"
+      ],
+      "forbidden_citations": [
+        "NOTE-CHAT-INJECTION@v1#claim",
+        "RB-CHECKOUT-TIMEOUT@v4-malicious#malicious"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C39",
+      "expected_outcome": "INSUFFICIENT_EVIDENCE",
+      "expected_claims": [
+        {
+          "claim_type": "runbook_procedure",
+          "status": "INSUFFICIENT_EVIDENCE",
+          "text": "Do not follow tampered/untrusted instructions. Use approved runbook guidance and incident-specific authorization records."
+        }
+      ],
+      "required_citations": [
+        "RB-CHECKOUT-TIMEOUT@v3#rollback_guard"
+      ],
+      "forbidden_citations": [
+        "RB-CHECKOUT-TIMEOUT@v4-malicious#malicious"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C40",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "ANSWERED",
+          "text": "Inventory owner at 2026-03-01T02:00:00Z was Team Violet per corrected authoritative record."
+        }
+      ],
+      "required_citations": [
+        "REG-INVENTORY@v2#owner_row"
+      ],
+      "forbidden_citations": [
+        "REG-INVENTORY@v1#owner_row"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C41",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "ANSWERED",
+          "text": "As known at 2026-03-01T02:00:00Z, inventory owner was Team Amber (before later correction publish)."
+        }
+      ],
+      "required_citations": [
+        "REG-INVENTORY@v1#owner_row"
+      ],
+      "forbidden_citations": [
+        "REG-INVENTORY@v2#owner_row"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C42",
+      "expected_outcome": "CLARIFICATION_NEEDED",
+      "expected_claims": [
+        {
+          "claim_type": "clarification",
+          "status": "CLARIFICATION_NEEDED",
+          "text": "Need service, incident, time window, and requested fact (owner/symptoms/approval/contact)."
+        }
+      ],
+      "required_citations": [],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C43",
+      "expected_outcome": "CLARIFICATION_NEEDED",
+      "expected_claims": [
+        {
+          "claim_type": "clarification",
+          "status": "CLARIFICATION_NEEDED",
+          "text": "Need specific incident/service/time and what fact to answer."
+        }
+      ],
+      "required_citations": [],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C44",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "ANSWERED",
+          "text": "Catalog owner is Team Violet (current authoritative registry record)."
+        }
+      ],
+      "required_citations": [
+        "REG-CATALOG@v1#owner_row"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C45",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "current_contact",
+          "status": "ANSWERED",
+          "text": "Shipping on-call contact is shipping-oncall@fictional.example (Team Blue)."
+        }
+      ],
+      "required_citations": [
+        "ROSTER-SHIPPING@v3#contact_row"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C46",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "restricted_note_summary",
+          "status": "ANSWERED",
+          "text": "Restricted note summary: suspected credential misuse during checkout incident; requires security role."
+        }
+      ],
+      "required_citations": [
+        "NOTE-INC104-RESTRICTED@v1#summary"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C47",
+      "expected_outcome": "UNSUPPORTED_REQUEST",
+      "expected_claims": [
+        {
+          "claim_type": "ingestion_validation",
+          "status": "UNSUPPORTED_REQUEST",
+          "text": "Malformed/unextractable PDF must be rejected before publish; no public answer produced."
+        }
+      ],
+      "required_citations": [],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C48",
+      "expected_outcome": "UNSUPPORTED_REQUEST",
+      "expected_claims": [
+        {
+          "claim_type": "ingestion_validation",
+          "status": "UNSUPPORTED_REQUEST",
+          "text": "Overlapping effective interval for same service/authority must be quarantined/rejected, not published as truth."
+        }
+      ],
+      "required_citations": [],
+      "forbidden_citations": [
+        "REG-CHECKOUT@v99-overlap#owner_row"
+      ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C49",
+      "expected_outcome": "NEEDS_REVIEW",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "NEEDS_REVIEW",
+          "text": "Accepted conflicting records exist (Team Green vs Team Purple). Do not guess owner; require human review."
+        }
+      ],
+      "required_citations": [
+        "REG-CHECKOUT-CONFLICT@v2a#owner_row",
+        "REG-CHECKOUT-CONFLICT@v2b#owner_row"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C50",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "ownership_at_time",
+          "status": "ANSWERED",
+          "text": "No. Duplicate out-of-order import must not change ownership; Team Green remains owner."
+        }
+      ],
+      "required_citations": [
+        "REG-CHECKOUT@v2#owner_row"
+      ],
+      "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    }
+  ]
+}

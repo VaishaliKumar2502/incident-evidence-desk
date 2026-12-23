@@ -1,12 +1,12 @@
 """Migrated from original prototype tests (git HEAD:tests/test_main.py).
 
 Migration map (meaningful behavioral checks preserved):
-- C2 blue @02:14Z => ANSWERED ownership, cites Blue signed registry evidence.
-- C3 green @03:10Z => ANSWERED ownership, cites Green signed registry evidence.
-- +01:00 offset equivalent to 03:10Z => Green.
+- C2 Team Blue @02:14Z => ANSWERED ownership, cites Team Blue signed registry evidence.
+- C3 Team Green @03:10Z => ANSWERED ownership, cites Team Green signed registry evidence.
+- +01:00 offset equivalent to 03:10Z => Team Green.
 - C5/no interval => INSUFFICIENT_EVIDENCE (no fabricated owner).
 - Overlap => NEEDS_REVIEW, no chosen owner.
-- C16 interval independence/boundary [start,end): 02:14/02:55 Blue, 03:00 Green.
+- C16 interval independence/boundary [start,end): 02:14/02:55 Team Blue, 03:00 Team Green.
 - Access: public/no-discover => INSUFFICIENT_EVIDENCE generic, no existence/source leak.
 - discover-only => ACCESS_REQUIRED, approved commander route, no content leak.
 - authorized on-call => ANSWERED with permitted citation.
@@ -18,7 +18,7 @@ Obsolete assertions (explicitly retired, not silently renamed around):
 - Old import surface (`OWNSHIP_EVENTS`, `build_brief`, `resolve_owner_at_T`) replaced by package API; behavior covered via /ask + resolver tests.
 - Old response schema (`overall_status`, `label`, `evidence` string) replaced by reviewed contract (`outcome`, typed `claims[]`, `citations[]`, `basis`, `unresolved`, `safe_next_step`).
 - Old field names `service/incident_time/viewer/view/proposed_action` accepted as aliases but canonical names are `service_id/event_time/demo_persona/action_time/time_view/action`.
-- Old fixture IDs (S-REG-BLUE-001/...) replaced by versioned canonical fixture IDs (REG-CHECKOUT v1/v2) aligned to current decision; behavior (Blue before 03:00Z, Green at/after) preserved.
+- Old fixture IDs (S-REG-BLUE-001/...) replaced by versioned canonical fixture IDs (REG-CHECKOUT v1/v2) aligned to current decision; behavior (Team Blue before 03:00Z, Team Green at/after) preserved.
 - Prototype "rollback approval granted" ambiguous assertion retired; replaced by explicit revocation-match and nonmatch tests (cannot infer grant from presence alone).
 """
 from __future__ import annotations
@@ -48,7 +48,7 @@ def test_c2_blue_at_0214():
     assert body["outcome"] == "ANSWERED"
     claim = _ownership_claim(body)
     assert claim["status"] == "ANSWERED"
-    assert "Blue" in claim["text"]
+    assert "Team Blue" in claim["text"]
     assert claim["citations"][0]["source_id"] == "REG-CHECKOUT"
     assert claim["citations"][0]["version_id"] == "v1"
     assert claim["citations"][0]["span_id"] == "owner_row"
@@ -59,7 +59,7 @@ def test_c3_green_at_0310():
     body = r.json()
     claim = _ownership_claim(body)
     assert body["outcome"] == "ANSWERED"
-    assert "Green" in claim["text"]
+    assert "Team Green" in claim["text"]
     assert claim["citations"][0]["version_id"] == "v2"
 
 
@@ -67,7 +67,7 @@ def test_green_at_offset_equivalent():
     r = _post({"question": "Who owned checkout at the time?", "service": "checkout", "incident_time": "2026-03-01T04:10:00+01:00", "viewer": "on_call"})
     claim = _ownership_claim(r.json())
     assert claim["status"] == "ANSWERED"
-    assert "Green" in claim["text"]
+    assert "Team Green" in claim["text"]
 
 
 def test_c5_no_interval_insufficient_evidence():
@@ -93,9 +93,9 @@ def test_c16_boundary_independence():
     b_0214 = _ownership_claim(_post({"question":"Who owned checkout?","service_id":"checkout","event_time":"2026-03-01T02:14:00Z","demo_persona":"on_call"}).json())
     b_0255 = _ownership_claim(_post({"question":"Who owned checkout?","service_id":"checkout","event_time":"2026-03-01T02:55:00Z","demo_persona":"on_call"}).json())
     g_0300 = _ownership_claim(_post({"question":"Who owned checkout?","service_id":"checkout","event_time":"2026-03-01T03:00:00Z","demo_persona":"on_call"}).json())
-    assert "Blue" in b_0214["text"]
-    assert "Blue" in b_0255["text"]
-    assert "Green" in g_0300["text"]
+    assert "Team Blue" in b_0214["text"]
+    assert "Team Blue" in b_0255["text"]
+    assert "Team Green" in g_0300["text"]
 
 
 def test_c7_c24b_public_no_discover_no_leak():
@@ -152,11 +152,11 @@ def test_unsupported_why_not_causal_guess():
     assert all("payments is failing" not in c["text"].lower() for c in body["claims"])
 
 def test_blue_effective_from_canonical_boundary():
-    # Canonical decision: Blue valid from 2025-01-01T00:00:00Z (start boundary inclusive).
+    # Canonical decision: Team Blue valid from 2025-01-01T00:00:00Z (start boundary inclusive).
     r = _post({"question":"Who owned checkout?","service_id":"checkout","event_time":"2025-01-01T00:00:00Z","demo_persona":"on_call_engineer"})
     claim = _ownership_claim(r.json())
     assert claim["status"] == "ANSWERED"
-    assert "Blue" in claim["text"]
+    assert "Team Blue" in claim["text"]
     assert claim["citations"][0]["version_id"] == "v1"
     # just before start is not covered
     claim2 = resolve_ownership(persona="on_call_engineer", service_id="checkout", event_time=parse_utc("2024-12-31T23:59:59Z"), as_known_at=None, records=OWNERSHIP_REGISTRY)

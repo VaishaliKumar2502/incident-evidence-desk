@@ -65,7 +65,7 @@ def test_e5_restart_persistence_fixtures_and_volatile_telemetry():
         runs.append(__import__("json").loads(proc.stdout.strip().splitlines()[-1]))
     after = hashlib.sha256((ROOT / "src/incident_desk/fixtures.py").read_bytes()).hexdigest()
     assert before == after
-    assert runs[0]["citation"] == runs[1]["citation"] and "Blue" in runs[0]["citation"]
+    assert runs[0]["citation"] == runs[1]["citation"] and "Team Blue" in runs[0]["citation"]
     assert runs[0]["requests_total"] == 1 and runs[1]["requests_total"] == 1
     assert "PUBLIC_EDIT_PERSISTENCE" not in (ROOT / "src/incident_desk").as_posix()
 
@@ -189,7 +189,7 @@ def test_qr13_local_uvicorn_observation_window_not_public():
             "event_time": "2026-03-01T02:14:00Z", "demo_persona": "on_call_engineer",
         }, timeout=5.0)
         results["cold_start_ms"] = round((time.perf_counter() - t0) * 1000, 2)
-        assert cold.status_code == 200 and "Blue" in cold.json()["claims"][0]["citations"][0]["span_text"]
+        assert cold.status_code == 200 and "Team Blue" in cold.json()["claims"][0]["citations"][0]["span_text"]
         assert httpx.get(f"{base}/", timeout=2.0).status_code == 200
         assert httpx.get(f"{base}/dashboard", timeout=2.0).status_code == 200
         assert httpx.get(f"{base}/metrics", params={"persona": "on_call_engineer"}, timeout=2.0).json()["requests_total"] == 1

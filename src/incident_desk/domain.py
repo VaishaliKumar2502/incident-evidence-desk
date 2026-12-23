@@ -117,6 +117,7 @@ class AskResponse:
     unresolved: list[dict[str, Any]]
     basis: dict[str, Any]
     safe_next_step: str
+    resolved_records: list[EvidenceRecord] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {

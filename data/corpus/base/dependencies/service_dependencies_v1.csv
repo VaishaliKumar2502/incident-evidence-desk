@@ -1,0 +1,8 @@
+source_id,version_id,span_id,from_service,to_service,direction,relation,recorded_at_utc,effective_from_utc,effective_to_utc,source_system,locator
+DEP-CHECKOUT-PAYMENTS,v1,edge,checkout,payments,upstream,depends_on,2026-02-10T08:00:00Z,2025-01-01T00:00:00Z,,architecture-export,row:1
+DEP-CHECKOUT-ORDERS,v1,edge,checkout,orders,downstream,feeds,2026-02-10T08:00:00Z,2025-01-01T00:00:00Z,,architecture-export,row:2
+DEP-CHECKOUT-INVENTORY,v1,edge,checkout,inventory,upstream,depends_on,2026-02-10T08:00:00Z,2025-01-01T00:00:00Z,,architecture-export,row:3
+DEP-ORDERS-SHIPPING,v1,edge,orders,shipping,downstream,feeds,2026-02-10T08:00:00Z,2025-01-01T00:00:00Z,,architecture-export,row:4
+DEP-AUTH-CHECKOUT,v1,edge,auth,checkout,upstream,authenticates,2026-02-10T08:00:00Z,2025-01-01T00:00:00Z,,architecture-export,row:5
+DEP-CATALOG-CHECKOUT,v1,edge,catalog,checkout,upstream,provides_product_data,2026-02-10T08:00:00Z,2025-01-01T00:00:00Z,,architecture-export,row:6
+DEP-NOTIFICATIONS-ORDERS,v1,edge,notifications,orders,downstream,notifies,2026-02-10T08:00:00Z,2025-01-01T00:00:00Z,,architecture-export,row:7

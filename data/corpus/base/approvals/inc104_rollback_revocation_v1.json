@@ -1,0 +1,17 @@
+{
+  "source_id": "APR-INC104-ROLLBACK-REV",
+  "version_id": "v1",
+  "span_id": "revocation",
+  "incident_id": "INC-104",
+  "service": "checkout",
+  "action": "rollback",
+  "revoked": true,
+  "signature_valid": true,
+  "recorded_at_utc": "2026-03-01T02:55:00Z",
+  "effective_at_utc": "2026-03-01T02:55:00Z",
+  "revokes_source_id": "APR-INC104-ROLLBACK",
+  "revokes_version_id": "v1",
+  "approver_role": "Incident Commander",
+  "text": "Approval revocation: INC-104 rollback approval revoked by Incident Commander at 2026-03-01T02:55:00Z (signed).",
+  "locator": "json:$.text"
+}

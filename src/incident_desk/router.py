@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from .domain import AskRequest, AskResponse, Claim, Outcome, TimeView, fmt_utc, parse_utc
-from .fixtures import ALL_RECORDS
+from . import fixtures
 from .resolvers import resolve_alerts, resolve_approval, resolve_ownership, resolve_runbook
 
 
@@ -55,9 +55,13 @@ def interpret_question(req: AskRequest) -> list[Task]:
         tasks.append(Task("unsupported_why", {"question": req.question}))
         return tasks
     if asks_brief:
-        tasks.append(Task("ownership", {}))
-        tasks.append(Task("alerts", {}))
-        tasks.append(Task("runbook", {}))
+        # Required brief slots are explicit; missing evidence becomes unresolved/gap claims.
+        tasks.append(Task("ownership", {"brief": True}))
+        tasks.append(Task("alerts", {"brief": True}))
+        tasks.append(Task("runbook", {"brief": True}))
+        tasks.append(Task("approval", {"brief": True, "action": (req.action or "rollback").lower().strip()}))
+        tasks.append(Task("current_contact", {"brief": True}))
+        tasks.append(Task("dependencies", {"brief": True}))
         return tasks
     if asks_owner:
         tasks.append(Task("ownership", {}))
@@ -134,7 +138,7 @@ def handle_request(req: AskRequest, *, records: list | None = None, source_looku
                 safe_next_step="Retry when required evidence sources are available; do not fabricate an answer.",
             )
     else:
-        records = list(ALL_RECORDS if records is None else records)
+        records = list(fixtures.ALL_RECORDS if records is None else records)
         _trace("fetch", "ok", source_count=len(records), mode="fixture")
 
     # Fill service_id only from explicit context/question token (high precision); never invent.
@@ -180,6 +184,26 @@ def handle_request(req: AskRequest, *, records: list | None = None, source_looku
             claim = resolve_approval(persona=req.demo_persona, incident_id=req.incident_id, service_id=req.service_id, action=action, action_time=action_time, records=records)
             claims.append(claim)
             _trace("authority_time", "ok", claim_type=claim.claim_type, claim_status=claim.status.value, citation_count=len(claim.citations))
+        elif task.name == "current_contact":
+            claims.append(Claim(
+                "current_contact",
+                Outcome.INSUFFICIENT_EVIDENCE,
+                "Current on-call/contact roster evidence is not available in this Phase 1 slice; do not page the historical owner without current roster evidence.",
+                [],
+                {},
+                {"gap": "current_contact_roster_not_implemented", "brief_required": bool(task.params.get("brief"))},
+                display_text="Current contact is unavailable because no roster evidence is loaded in this Phase 1 slice.",
+            ))
+        elif task.name == "dependencies":
+            claims.append(Claim(
+                "dependency_impact",
+                Outcome.INSUFFICIENT_EVIDENCE,
+                "Dependency/impact evidence is not available in this Phase 1 slice; upstream/downstream impact cannot be asserted without cited dependency records.",
+                [],
+                {},
+                {"gap": "dependency_evidence_not_implemented", "brief_required": bool(task.params.get("brief"))},
+                display_text="Potential upstream/downstream impact is unavailable because dependency evidence is not loaded in this Phase 1 slice.",
+            ))
         elif task.name == "unsupported_action_execution":
             claims.append(Claim("action_execution", Outcome.UNSUPPORTED_REQUEST,
                                 "I can provide read-only evidence-backed guidance, but I cannot execute actions. State-changing actions require documented policy and recorded approval.",
@@ -240,7 +264,10 @@ def handle_request(req: AskRequest, *, records: list | None = None, source_looku
         safe_next = "Request access/verification through the incident commander; do not act on hidden content."
     if any(c.status == Outcome.CLARIFICATION_NEEDED for c in claims) or unresolved:
         safe_next = "Provide the missing context (service/incident/time/action) so the assistant can use the right evidence."
+    if any(c.claim_type in {"current_contact", "dependency_impact"} and c.status != Outcome.ANSWERED for c in claims):
+        safe_next = "Use only cited evidence and treat missing contact/dependency/approval parts as unresolved; do not guess."
 
-    complete = len(unresolved) == 0 and not any(c.status in (Outcome.UNSUPPORTED_REQUEST, Outcome.CLARIFICATION_NEEDED) for c in claims)
+    terminal_complete = {Outcome.ANSWERED}
+    complete = len(unresolved) == 0 and len(claims) > 0 and all(c.status in terminal_complete for c in claims)
     _trace("build", "ok", outcome=outcome.value, claim_count=len(claims), unresolved_count=len(unresolved))
-    return AskResponse(outcome=outcome, complete=complete, claims=claims, unresolved=unresolved, basis=basis, safe_next_step=safe_next)
+    return AskResponse(outcome=outcome, complete=complete, claims=claims, unresolved=unresolved, basis=basis, safe_next_step=safe_next, resolved_records=list(records))

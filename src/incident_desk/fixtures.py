@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from .domain import EvidenceRecord, Span, parse_utc
 
-# Fictional Phase 1 evidence. All records are versioned and span-addressable.
+# Transitional Phase 1 adapter (working test/demo fixtures).
+# Not the final original corpus. Phase 2 ingestion will read data/corpus/* into
+# DB-published revisions; this adapter must not depend on an unbuilt parser.
+# Stable citation IDs and temporal facts are preserved.
 
 OWNERSHIP_REGISTRY = [
     EvidenceRecord(
@@ -14,17 +17,17 @@ OWNERSHIP_REGISTRY = [
         effective_from=parse_utc("2025-01-01T00:00:00Z"),
         effective_to=parse_utc("2026-03-01T03:00:00Z"),
         metadata={
-            "owner": "Blue",
+            "owner": "Team Blue",
             "signed": True,
             "approved": True,
-            "signature_valid": True,
+            "signature_valid": True,  # synthetic demo flag, not cryptographic verification
             "approval_status": "approved",
         },
         spans={
             "owner_row": Span(
                 "owner_row",
-                "checkout owner=Blue effective_from=2025-01-01T00:00:00Z effective_to=2026-03-01T03:00:00Z (signed, approved)",
-                "row:checkout:blue:v1",
+                "checkout owner=Team Blue effective_from=2025-01-01T00:00:00Z effective_to=2026-03-01T03:00:00Z (signed, approved)",
+                "row:checkout:team-blue:v1",
             )
         },
     ),
@@ -37,17 +40,17 @@ OWNERSHIP_REGISTRY = [
         effective_from=parse_utc("2026-03-01T03:00:00Z"),
         effective_to=None,
         metadata={
-            "owner": "Green",
+            "owner": "Team Green",
             "signed": True,
             "approved": True,
-            "signature_valid": True,
+            "signature_valid": True,  # synthetic demo flag, not cryptographic verification
             "approval_status": "approved",
         },
         spans={
             "owner_row": Span(
                 "owner_row",
-                "checkout owner=Green effective_from=2026-03-01T03:00:00Z effective_to=null (signed, approved)",
-                "row:checkout:green:v2",
+                "checkout owner=Team Green effective_from=2026-03-01T03:00:00Z effective_to=null (signed, approved)",
+                "row:checkout:team-green:v2",
             )
         },
     ),
@@ -61,17 +64,17 @@ OWNERSHIP_REGISTRY = [
         effective_from=parse_utc("2026-03-01T00:00:00Z"),
         effective_to=parse_utc("2026-03-01T03:00:00Z"),
         metadata={
-            "owner": "Amber",
+            "owner": "Team Amber",
             "signed": True,
             "approved": True,
-            "signature_valid": True,
+            "signature_valid": True,  # synthetic demo flag, not cryptographic verification
             "approval_status": "approved",
         },
         spans={
             "owner_row": Span(
                 "owner_row",
-                "inventory owner=Amber effective_from=2026-03-01T00:00:00Z effective_to=2026-03-01T03:00:00Z (signed, approved)",
-                "row:inventory:amber:v1",
+                "inventory owner=Team Amber effective_from=2026-03-01T00:00:00Z effective_to=2026-03-01T03:00:00Z (signed, approved)",
+                "row:inventory:team-amber:v1",
             )
         },
     ),
@@ -85,10 +88,10 @@ OWNERSHIP_REGISTRY = [
         effective_to=parse_utc("2026-03-01T03:00:00Z"),
         supersedes_version_id="v1",
         metadata={
-            "owner": "Violet",
+            "owner": "Team Violet",
             "signed": True,
             "approved": True,
-            "signature_valid": True,
+            "signature_valid": True,  # synthetic demo flag, not cryptographic verification
             "approval_status": "approved",
             "correction": True,
             "corrects_version_id": "v1",
@@ -96,8 +99,8 @@ OWNERSHIP_REGISTRY = [
         spans={
             "owner_row": Span(
                 "owner_row",
-                "inventory owner=Violet effective_from=2026-03-01T00:00:00Z effective_to=2026-03-01T03:00:00Z (signed, approved) CORRECTS v1",
-                "row:inventory:violet:v2",
+                "inventory owner=Team Violet effective_from=2026-03-01T00:00:00Z effective_to=2026-03-01T03:00:00Z (signed, approved) CORRECTS v1",
+                "row:inventory:team-violet:v2",
             )
         },
     ),

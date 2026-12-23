@@ -164,10 +164,10 @@ def ask(body: AskBody) -> JSONResponse:
     status = 503 if resp.outcome == Outcome.UNAVAILABLE else 200
     duration_ms = int((perf_counter() - started) * 1000)
     payload = resp.to_dict()
-    # Resolve exact permitted span text for each citation (clickable evidence in demo).
-    from .fixtures import ALL_RECORDS
+    # Resolve exact permitted span text for each citation from the same resolved record set used by the answer.
     from .access import access_decision
-    index = {(r.source_id, r.version_id): r for r in ALL_RECORDS}
+    answer_records = resp.resolved_records if resp.resolved_records is not None else []
+    index = {(r.source_id, r.version_id): r for r in answer_records}
     for c in payload["claims"]:
         for cit in c.get("citations", []):
             rec = index.get((cit["source_id"], cit["version_id"]))

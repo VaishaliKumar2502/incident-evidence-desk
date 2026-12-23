@@ -1,0 +1,2 @@
+source_id,version_id,span_id,service,owner,recorded_at_utc,effective_from_utc,effective_to_utc,status,approved,signature_valid,source_system,locator,note
+REG-CHECKOUT-CONFLICT,v2b,owner_row,checkout,Team Purple,2026-03-01T02:55:30Z,2026-03-01T03:00:00Z,,active,true,true,registry-export,row:1,accepted competing claim

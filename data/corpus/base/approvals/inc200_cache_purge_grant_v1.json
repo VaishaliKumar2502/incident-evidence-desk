@@ -1,0 +1,16 @@
+{
+  "source_id": "APR-INC200-CACHE-PURGE",
+  "version_id": "v1",
+  "span_id": "grant",
+  "incident_id": "INC-200",
+  "service": "catalog",
+  "action": "cache_purge",
+  "approved": true,
+  "signature_valid": true,
+  "recorded_at_utc": "2026-03-01T02:40:00Z",
+  "effective_from_utc": "2026-03-01T02:40:00Z",
+  "effective_to_utc": "2026-03-01T04:00:00Z",
+  "approver_role": "Incident Commander",
+  "text": "Approval grant: INC-200 cache_purge for catalog approved by Incident Commander, valid 2026-03-01T02:40:00Z to 2026-03-01T04:00:00Z (signed).",
+  "locator": "json:$.text"
+}

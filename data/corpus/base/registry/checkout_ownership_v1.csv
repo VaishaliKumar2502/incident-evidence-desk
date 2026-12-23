@@ -1,0 +1,2 @@
+source_id,version_id,span_id,service,owner,recorded_at_utc,effective_from_utc,effective_to_utc,status,approved,signature_valid,source_system,locator
+REG-CHECKOUT,v1,owner_row,checkout,Team Blue,2026-02-20T09:00:00Z,2025-01-01T00:00:00Z,2026-03-01T03:00:00Z,active,true,true,registry-export,row:1

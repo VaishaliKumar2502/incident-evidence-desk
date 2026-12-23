@@ -1,0 +1,2 @@
+source_id,version_id,span_id,service,owner,recorded_at_utc,effective_from_utc,effective_to_utc,status,approved,signature_valid,source_system,locator
+REG-INVENTORY,v1,owner_row,inventory,Team Amber,2026-03-01T01:00:00Z,2026-03-01T00:00:00Z,2026-03-01T03:00:00Z,active,true,true,registry-export,row:1

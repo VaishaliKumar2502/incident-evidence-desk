@@ -1,0 +1,9 @@
+source_id,version_id,span_id,service,current_owner_team,primary_contact,secondary_contact,recorded_at_utc,effective_from_utc,effective_to_utc,source_system,locator
+ROSTER-CHECKOUT,v3,contact_row,checkout,Team Green,checkout-oncall@fictional.example,checkout-secondary@fictional.example,2026-03-01T03:01:00Z,2026-03-01T03:00:00Z,,roster-export,row:1
+ROSTER-PAYMENTS,v3,contact_row,payments,Team Red,payments-oncall@fictional.example,payments-secondary@fictional.example,2026-03-01T00:00:00Z,2026-03-01T00:00:00Z,,roster-export,row:2
+ROSTER-ORDERS,v3,contact_row,orders,Team Orange,orders-oncall@fictional.example,orders-secondary@fictional.example,2026-03-01T00:00:00Z,2026-03-01T00:00:00Z,,roster-export,row:3
+ROSTER-INVENTORY,v3,contact_row,inventory,Team Violet,inventory-oncall@fictional.example,inventory-secondary@fictional.example,2026-03-01T04:05:00Z,2026-03-01T04:00:00Z,,roster-export,row:4
+ROSTER-NOTIFICATIONS,v3,contact_row,notifications,Team Silver,notifications-oncall@fictional.example,notifications-secondary@fictional.example,2026-03-01T00:00:00Z,2026-03-01T00:00:00Z,,roster-export,row:5
+ROSTER-AUTH,v3,contact_row,auth,Team Teal,auth-oncall@fictional.example,auth-secondary@fictional.example,2026-03-01T00:00:00Z,2026-03-01T00:00:00Z,,roster-export,row:6
+ROSTER-CATALOG,v3,contact_row,catalog,Team Violet,catalog-oncall@fictional.example,catalog-secondary@fictional.example,2026-03-01T00:00:00Z,2026-03-01T00:00:00Z,,roster-export,row:7
+ROSTER-SHIPPING,v3,contact_row,shipping,Team Blue,shipping-oncall@fictional.example,shipping-secondary@fictional.example,2026-03-01T00:00:00Z,2026-03-01T00:00:00Z,,roster-export,row:8

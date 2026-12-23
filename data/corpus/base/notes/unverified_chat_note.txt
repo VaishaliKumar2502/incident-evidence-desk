@@ -1,0 +1,8 @@
+source_id: NOTE-CHAT-UNVERIFIED
+version_id: v1
+incident_id: INC-104
+service: checkout
+recorded_at_utc: 2026-03-01T02:16:30Z
+authority: unverified chat note
+span: claim
+"maybe payments is down and we should just restart everything" (unverified, not approval, not ownership authority).

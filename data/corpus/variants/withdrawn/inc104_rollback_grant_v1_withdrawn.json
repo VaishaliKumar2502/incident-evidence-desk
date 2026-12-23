@@ -1,0 +1,8 @@
+{
+  "source_id": "APR-INC104-ROLLBACK",
+  "version_id": "v1",
+  "status": "withdrawn",
+  "withdrawn_at_utc": "2026-03-01T03:20:00Z",
+  "reason": "Grant withdrawn after revocation review; historical record retained but not active authority.",
+  "locator": "json:$"
+}

@@ -93,8 +93,8 @@ def test_e3_api_503_via_controlled_seam_exactly_one_metric_event_and_correlation
 def test_citation_exact_span_text_returned_and_hidden_from_no_discover():
     r = client.post('/ask', json={"question": "Who owned checkout at 02:14?", "service_id": "checkout", "event_time": "2026-03-01T02:14:00Z", "demo_persona": "on_call_engineer"})
     cit = r.json()['claims'][0]['citations'][0]
-    assert 'checkout owner=Blue' in cit['span_text']
-    assert cit['locator'] == 'row:checkout:blue:v1'
+    assert 'checkout owner=Team Blue' in cit['span_text']
+    assert cit['locator'] == 'row:checkout:team-blue:v1'
     pub = client.post('/ask', json={"question": "Who owned checkout at 02:14?", "service_id": "checkout", "event_time": "2026-03-01T02:14:00Z", "demo_persona": "public"})
     assert pub.json()['claims'][0]['citations'] == []
     assert 'span_text' not in str(pub.json())

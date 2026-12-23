@@ -1,0 +1,1 @@
+Missing-registry scenario: omit `data/corpus/base/registry/checkout_ownership_v1.csv` and `checkout_ownership_v2.csv` from the candidate bundle. Expected owner-at-time claim is INSUFFICIENT_EVIDENCE (no authoritative ownership record), not guessed from runbook/notes.

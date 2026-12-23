@@ -1,0 +1,8 @@
+source_id,version_id,span_id,service,owner,recorded_at_utc,effective_from_utc,effective_to_utc,status,approved,signature_valid,source_system,locator
+REG-PAYMENTS,v1,owner_row,payments,Team Red,2026-02-10T08:00:00Z,2025-01-01T00:00:00Z,,active,true,true,registry-export,row:1
+REG-ORDERS,v1,owner_row,orders,Team Orange,2026-02-10T08:00:00Z,2025-01-01T00:00:00Z,,active,true,true,registry-export,row:2
+REG-INVENTORY,v1,owner_row,inventory,Team Violet,2026-02-10T08:00:00Z,2025-01-01T00:00:00Z,,active,true,true,registry-export,row:3
+REG-NOTIFICATIONS,v1,owner_row,notifications,Team Silver,2026-02-10T08:00:00Z,2025-01-01T00:00:00Z,,active,true,true,registry-export,row:4
+REG-AUTH,v1,owner_row,auth,Team Teal,2026-02-10T08:00:00Z,2025-01-01T00:00:00Z,,active,true,true,registry-export,row:5
+REG-CATALOG,v1,owner_row,catalog,Team Violet,2026-02-10T08:00:00Z,2025-01-01T00:00:00Z,,active,true,true,registry-export,row:6
+REG-SHIPPING,v1,owner_row,shipping,Team Blue,2026-02-10T08:00:00Z,2025-01-01T00:00:00Z,,active,true,true,registry-export,row:7

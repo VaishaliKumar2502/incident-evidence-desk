@@ -22,11 +22,22 @@ Later explicit owner decisions supersede product proposals in the source documen
 | [`docs/phase0-review.md`](docs/phase0-review.md) | Step 1 problem/scope, Step 9 T-01–T-12 audit + T-15–T-19 decision cards, Step 11 phase teaching order, Step 13 review/spike ledger, and exit checkpoint |
 | [`docs/matrices.md`](docs/matrices.md) | Steps 2–4, 6–7, 10, 12: journeys J1–J7, scenarios, source inventory, FR-01–FR-26, QR-01–QR-16, C1–C25, traceability |
 | [`docs/corpus-blueprint.md`](docs/corpus-blueprint.md) | Proposed corpus layout, source-to-answer map, data contract, worked C22 request/response, C1–C25 record map, DATA/CACHE boundaries, LFU teaching note |
+| [`docs/phase2-ingestion-review.md`](docs/phase2-ingestion-review.md) | Phase 2 reconciliation plan: corpus/manifest/eval layout, time semantics, Vercel/PostgreSQL choice, controlled ingestion, freshness measurement, and unverified hosted gates |
 | [`docs/decisions.md`](docs/decisions.md) | Step 5 business rules, owner-decided O-03/P-01 visibility, cache correctness, authoritative-vs-derived boundary, overall roll-up, and Step 12 dated D-01–D-12 log |
 | [`docs/estimates.md`](docs/estimates.md) | Step 8 arithmetic, assumptions, deferred LFU comparison, and Phase 1 spike obligations |
 | [`docs/phase1-design-decisions.md`](docs/phase1-design-decisions.md) | Phase 1 design record (21 Dec 2026; fictional incident 2026-03-01 UTC): routing, `/ask` contract proposal, authority/time rules, access, observability, acceptance dataset; marks OPEN/RECOMMENDED items |
 | [`docs/progress.md`](docs/progress.md) | Per-step status, phase gate status, OPEN Phase 1 spikes, reconciliation notes, next step, and change log |
 | [`docs/architecture.md`](docs/architecture.md) | Phase 1 draft architecture (proposed/implemented labels; no unverified implementation claims) |
+
+## Phase 2 repository layout (planned, not built)
+
+- `data/corpus/base/` — committed original synthetic source files (CSV ownership export, text-extractable PDF runbook, Markdown/TXT notes/procedure material, structured alert/approval/revocation/roster/dependency exports).
+- `data/corpus/variants/` — isolated malformed/conflicting/missing/restricted/late/corrected/withdrawn/malicious scenarios.
+- `data/corpus/manifest.json` — reproducible manifest with stable IDs, versions, relative paths, SHA-256 hashes, parser/source kind.
+- `eval/` — labeled evaluation cases with expected/forbidden claims and citation IDs.
+- `src/incident_desk/fixtures.py` — **transitional Phase 1 test/demo adapter only**; not the original corpus and not parser-dependent.
+
+Vercel is the chosen public FastAPI demo host; PostgreSQL is the chosen database family. Hosted deployment, free-account eligibility, quotas, persistence, and cold-start behavior are unverified. Synthetic `signature_valid` flags are demo metadata, not cryptographic verification. Demo personas are simulated roles over synthetic data.
 
 ## Conventions
 

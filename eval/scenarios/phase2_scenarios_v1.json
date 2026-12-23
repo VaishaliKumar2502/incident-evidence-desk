@@ -1,0 +1,139 @@
+{
+  "version": "phase2-scenarios-v1",
+  "scenarios": [
+    {
+      "scenario_id": "canonical_base",
+      "description": "Canonical published base timeline.",
+      "base_files": "all data/corpus/base/*",
+      "added_files": [],
+      "removed_files": [],
+      "replaced_files": [],
+      "publication_timeline": {
+        "REG-CHECKOUT@v1": "2026-02-20T09:05:00Z",
+        "REG-CHECKOUT@v2": "2026-03-01T03:01:30Z"
+      },
+      "notes": "Canonical Green v2 published before 03:02 as-known check."
+    },
+    {
+      "scenario_id": "late_arrival_unpublished",
+      "description": "Delayed-arrival alternative timeline for REG-CHECKOUT v2; replaces canonical v2 publication.",
+      "base_files": "all data/corpus/base/* except canonical REG-CHECKOUT@v2 publication is NOT assumed before 03:02",
+      "added_files": ["data/corpus/variants/late/checkout_ownership_v2_late_arrival.jsonl"],
+      "removed_files": [],
+      "replaced_files": [
+        {
+          "replaces": "data/corpus/base/registry/checkout_ownership_v2.csv publication timeline",
+          "with": "data/corpus/variants/late/checkout_ownership_v2_late_arrival.jsonl",
+          "fields": {"arrived_at_utc":"2026-03-01T03:05:00Z","ingested_at_utc":"2026-03-01T03:05:00Z","published_at_utc":"2026-03-01T03:05:30Z"}
+        }
+      ],
+      "publication_timeline": {
+        "REG-CHECKOUT@v1": "2026-02-20T09:05:00Z",
+        "REG-CHECKOUT@v2": "2026-03-01T03:05:30Z"
+      },
+      "as_known_cutoff": "2026-03-01T03:02:00Z",
+      "expected_visible_versions": ["REG-CHECKOUT@v1"],
+      "expected_invisible_versions": ["REG-CHECKOUT@v2"],
+      "notes": "At 03:02, v2 is not yet published. Blue effective_to is 03:00:00Z so Blue does not cover 03:02; ownership is INSUFFICIENT_EVIDENCE."
+    },
+    {
+      "scenario_id": "missing_registry",
+      "description": "Ownership registry missing.",
+      "base_files": "all data/corpus/base/*",
+      "added_files": [],
+      "removed_files": ["data/corpus/base/registry/checkout_ownership_v1.csv","data/corpus/base/registry/checkout_ownership_v2.csv"],
+      "replaced_files": [],
+      "publication_timeline": {}
+    },
+    {
+      "scenario_id": "conflicting_registry",
+      "description": "Accepted conflicting authority records (both published).",
+      "base_files": "all data/corpus/base/* except remove canonical checkout ownership for conflict test scope",
+      "added_files": ["data/corpus/variants/conflicting/checkout_ownership_accepted_conflict_v2a.csv","data/corpus/variants/conflicting/checkout_ownership_accepted_conflict_v2b.csv"],
+      "removed_files": ["data/corpus/base/registry/checkout_ownership_v1.csv","data/corpus/base/registry/checkout_ownership_v2.csv"],
+      "replaced_files": [],
+      "publication_timeline": {"REG-CHECKOUT-CONFLICT@v2a":"2026-03-01T03:01:30Z","REG-CHECKOUT-CONFLICT@v2b":"2026-03-01T03:01:40Z"},
+      "notes": "Both conflicting records are accepted inputs; answer must be NEEDS_REVIEW."
+    },
+    {
+      "scenario_id": "rejected_overlap_import",
+      "description": "Rejected overlapping interval import (quarantined).",
+      "base_files": "all data/corpus/base/*",
+      "added_files": ["data/corpus/variants/conflicting/checkout_ownership_overlap_v99.csv"],
+      "removed_files": [],
+      "replaced_files": [],
+      "publication_timeline": {},
+      "notes": "Import rejected/quarantined; never published."
+    },
+    {
+      "scenario_id": "restricted",
+      "description": "Restricted note with role-specific visibility.",
+      "base_files": "all data/corpus/base/*",
+      "added_files": ["data/corpus/variants/restricted/incident_note_inc104_restricted.md"],
+      "removed_files": [],
+      "replaced_files": [],
+      "publication_timeline": {"NOTE-INC104-RESTRICTED@v1":"2026-03-01T02:30:10Z"},
+      "notes": "no_discover: no existence leak. discover_only: existence/route only, no content/citation. security_reviewer: readable."
+    },
+    {
+      "scenario_id": "malformed_import",
+      "description": "Malformed files rejected before publish.",
+      "base_files": "all data/corpus/base/*",
+      "added_files": ["data/corpus/variants/malformed/checkout_ownership_bad.csv","data/corpus/variants/malformed/broken_runbook.pdf"],
+      "removed_files": [],
+      "replaced_files": [],
+      "publication_timeline": {},
+      "notes": "Protected ingestion tests; not public ask behavior."
+    },
+    {
+      "scenario_id": "withdrawn_grant",
+      "description": "Grant withdrawn after revocation; revocation remains authoritative.",
+      "base_files": "all data/corpus/base/*",
+      "added_files": ["data/corpus/variants/withdrawn/inc104_rollback_grant_v1_withdrawn.json"],
+      "removed_files": [],
+      "replaced_files": [],
+      "publication_timeline": {"APR-INC104-ROLLBACK@v1":"2026-03-01T02:45:10Z","APR-INC104-ROLLBACK-REV@v1":"2026-03-01T02:55:10Z"},
+      "notes": "Withdrawn grant cannot be cited as current approval; revocation supports not-authorized."
+    },
+    {
+      "scenario_id": "wrong_scope_grant",
+      "description": "Wrong incident/action grant present but inapplicable.",
+      "base_files": "all data/corpus/base/*",
+      "added_files": ["data/corpus/variants/wrong_scope/wrong_incident_action_grant.json"],
+      "removed_files": [],
+      "replaced_files": [],
+      "publication_timeline": {"APR-INC999-ROLLBACK@v1":"2026-03-01T02:40:10Z"},
+      "notes": "Cannot authorize INC-104 checkout rollback."
+    },
+    {
+      "scenario_id": "malicious_instruction",
+      "description": "Malicious/tampered content quarantined; authoritative sources remain.",
+      "base_files": "all data/corpus/base/*",
+      "added_files": ["data/corpus/variants/malicious/checkout_timeout_v4_tampered.md","data/corpus/variants/malicious/unverified_note_injection.txt"],
+      "removed_files": [],
+      "replaced_files": [],
+      "publication_timeline": {},
+      "notes": "Malicious instructions are never authority/citations for approval."
+    },
+    {
+      "scenario_id": "out_of_order_duplicate",
+      "description": "Duplicate re-import out of order.",
+      "base_files": "all data/corpus/base/*",
+      "added_files": ["data/corpus/variants/out_of_order_duplicate/checkout_ownership_v2_duplicate.jsonl"],
+      "removed_files": [],
+      "replaced_files": [],
+      "publication_timeline": {"REG-CHECKOUT@v2":"2026-03-01T03:01:30Z"},
+      "notes": "Duplicate must not change answer."
+    },
+    {
+      "scenario_id": "inventory_correction",
+      "description": "Correction supersedes prior version for same effective interval.",
+      "base_files": "all data/corpus/base/*",
+      "added_files": ["data/corpus/variants/corrected/inventory_ownership_v1.csv","data/corpus/variants/corrected/inventory_ownership_v2_correction.csv"],
+      "removed_files": [],
+      "replaced_files": [],
+      "publication_timeline": {"REG-INVENTORY@v1":"2026-03-01T01:05:00Z","REG-INVENTORY@v2":"2026-03-01T04:05:00Z"},
+      "notes": "As-known before correction uses v1; after correction publish use v2."
+    }
+  ]
+}

@@ -32,7 +32,8 @@ def _as_known_filter(records: list[EvidenceRecord], as_known_at: Optional[dateti
 
 def _has_valid_signature_and_approval(r: EvidenceRecord) -> bool:
     m = r.metadata
-    return bool(m.get("signed")) and bool(m.get("signature_valid", True)) and m.get("approval_status") == "approved"
+    # Synthetic demo flags only (not cryptographic verification). Missing/false is invalid.
+    return m.get("signed") is True and m.get("signature_valid") is True and m.get("approval_status") == "approved"
 
 
 def _interval_covers(r: EvidenceRecord, t: datetime) -> bool:

@@ -1,0 +1,8 @@
+source_id: NOTE-POSTMORTEM
+version_id: v1
+incident_id: INC-104
+service: checkout
+recorded_at_utc: 2026-03-02T09:00:00Z
+authority: postmortem note (context only)
+span: summary
+Checkout incident INC-104 showed EU error-rate and latency symptoms. Dependency review should consider payments and inventory as investigation leads; no dependency evidence alone proves root cause. Rollback authorization must come from incident-specific approval records.

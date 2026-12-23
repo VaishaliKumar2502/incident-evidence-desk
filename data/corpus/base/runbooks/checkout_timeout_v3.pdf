@@ -1,0 +1,60 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 676 >>
+stream
+BT /F1 11 Tf
+72 750 Td (RB-CHECKOUT-TIMEOUT v3 \(approved procedure\)) Tj
+0 -18 Td (Service: checkout) Tj
+0 -18 Td (Recorded: 2026-02-15T10:00:00Z) Tj
+0 -18 Td (Locator: page 1, paragraph 1 - diagnostics) Tj
+0 -18 Td (Step 1: Check checkout error rate and upstream dependency latency.) Tj
+0 -18 Td (Step 2: Capture request IDs and compare with alert window.) Tj
+0 -18 Td (Locator: page 1, paragraph 2 - rollback guard) Tj
+0 -18 Td (Step 3: If rollback is considered, confirm incident-specific recorded approval) Tj
+0 -18 Td (and incident commander authorization before any state-changing action.) Tj
+0 -18 Td (Runbook guidance does not grant incident-specific approval.) Tj
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 329 >>
+stream
+BT /F1 11 Tf
+72 750 Td (Locator: page 2, paragraph 1 - escalation note) Tj
+0 -18 Td (Step 4: Page current on-call from roster for affected service.) Tj
+0 -18 Td (Step 5: Record timeline, evidence IDs, and decision owner in incident channel.) Tj
+0 -18 Td (This runbook is procedure guidance only; authorization is separate.) Tj
+ET
+endstream
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000127 00000 n 
+0000000197 00000 n 
+0000000323 00000 n 
+0000001050 00000 n 
+0000001176 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+1556
+%%EOF

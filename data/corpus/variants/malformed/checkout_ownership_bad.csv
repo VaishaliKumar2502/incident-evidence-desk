@@ -1,0 +1,2 @@
+source_id,version_id,span_id,service,owner,recorded_at_utc,effective_from_utc,effective_to_utc,status,approved,signature_valid
+REG-CHECKOUT,v99,owner_row,checkout,Team Blue,2026-03-01T02:55:00Z,not-a-time,2026-03-01T03:00:00Z,active,true,true

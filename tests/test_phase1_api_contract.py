@@ -55,17 +55,21 @@ def test_paraphrase_and_changed_service():
     body = r.json()
     claim = body["claims"][0]
     assert claim["status"] == "ANSWERED"
-    assert "Amber" in claim["text"]
+    assert "Team Amber" in claim["text"]
     assert claim["citations"][0]["source_id"] == "REG-INVENTORY"
 
 
 def test_explicit_incident_brief_only_when_requested():
-    r = post({"question": "incident brief", "service_id": "checkout", "event_time": "2026-03-01T02:14:00Z", "demo_persona": "on_call_engineer"})
+    r = post({"question": "incident brief", "incident_id": "INC-104", "service_id": "checkout", "event_time": "2026-03-01T02:14:00Z", "action_time": "2026-03-01T03:10:00Z", "demo_persona": "on_call_engineer"})
     body = r.json()
     types = {c["claim_type"] for c in body["claims"]}
     assert "ownership_at_time" in types
     assert "alerts_observed" in types
     assert "runbook_guidance" in types
+    assert "approval_status" in types
+    assert "current_contact" in types
+    assert "dependency_impact" in types
+    assert body["complete"] is False  # missing roster/dependency evidence makes brief incomplete
 
 
 def test_non_brief_question_does_not_return_full_brief():

@@ -20,7 +20,7 @@ def test_supported_answers_have_short_readable_utc_display_text():
     }).json()["claims"][0]
     assert ownership["text"].startswith("checkout owner at 2026-03-01T02:14:00Z")
     assert ownership["display_text"] == (
-        "The checkout service was owned by Blue at 1 March 2026, 02:14 UTC."
+        "The checkout service was owned by Team Blue at 1 March 2026, 02:14 UTC."
     )
 
     alerts = ask({
@@ -77,7 +77,7 @@ def test_ui_uses_answer_sentence_and_honest_dashboard_empty_state():
     assert "resetAnswer(" in page
     assert "clearCitation(" in page
     assert "REG-CHECKOUT" not in page
-    assert "Blue" not in page
+    assert "Team Blue" not in page
 
 
 def test_restricted_persona_cannot_inspect_hidden_evidence_in_response_or_ui():
@@ -87,7 +87,7 @@ def test_restricted_persona_cannot_inspect_hidden_evidence_in_response_or_ui():
         "event_time": "2026-03-01T02:14:00Z",
         "demo_persona": "on_call_engineer",
     }).json()["claims"][0]
-    assert on_call["citations"][0]["span_text"].startswith("checkout owner=Blue")
+    assert on_call["citations"][0]["span_text"].startswith("checkout owner=Team Blue")
 
     discover = ask({
         "question": "Who owned checkout at 02:14?",
@@ -99,7 +99,7 @@ def test_restricted_persona_cannot_inspect_hidden_evidence_in_response_or_ui():
     assert discover_claim["citations"] == []
     assert discover_claim["display_text"] == discover_claim["text"]
     discover_dump = str(discover).lower()
-    for hidden in ("span_text", "blue", "reg-checkout", "owner_row"):
+    for hidden in ("span_text", "team blue", "reg-checkout", "owner_row"):
         assert hidden not in discover_dump
 
     public = ask({
@@ -112,7 +112,7 @@ def test_restricted_persona_cannot_inspect_hidden_evidence_in_response_or_ui():
     assert public_claim["citations"] == []
     assert public_claim["display_text"] == public_claim["text"]
     public_dump = str(public).lower()
-    for hidden in ("span_text", "blue", "green", "reg-checkout", "owner_row"):
+    for hidden in ("span_text", "team blue", "team green", "reg-checkout", "owner_row"):
         assert hidden not in public_dump
 
     page = client.get("/").text
