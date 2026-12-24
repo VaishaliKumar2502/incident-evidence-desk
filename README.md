@@ -37,9 +37,9 @@ Later explicit owner decisions supersede product proposals in the source documen
 - `eval/` — labeled evaluation cases with expected/forbidden claims and citation IDs.
 - `src/incident_desk/fixtures.py` — **transitional Phase 1 test/demo adapter only**; not the original corpus and not parser-dependent.
 
-The original synthetic files, manifest, 51 evaluation cases, PostgreSQL schema, and controlled ingestion CLI are in the repository. See [`docs/phase2-ingestion-operations.md`](docs/phase2-ingestion-operations.md) for local commands and safety boundaries. The public `/ask` route still uses the Phase 1 fixture adapter; consuming published PostgreSQL revisions, citation hydration, index watermarks, hosted deployment, and live freshness measurements are remaining Phase 2 work.
+The original synthetic files, manifest, 51 evaluation cases, PostgreSQL schema, and controlled ingestion CLI are in the repository. See [`docs/phase2-ingestion-operations.md`](docs/phase2-ingestion-operations.md) for local commands and safety boundaries. When a database URL is configured, `/ask` reads one published PostgreSQL revision and hydrates citations from its permitted source spans. Local development without a database URL can still use Phase 1 fixtures. Hosted deployment, provider verification, and derived-index watermark checks remain open.
 
-Vercel is the chosen public FastAPI demo host; PostgreSQL is the chosen database family. Hosted deployment, free-account eligibility, quotas, persistence, and cold-start behavior are unverified. Synthetic `signature_valid` flags are demo metadata, not cryptographic verification. Demo personas are simulated roles over synthetic data.
+Vercel is the chosen public FastAPI demo host; Supabase PostgreSQL is the selected hosted database provider. The public page may load before the database-backed `/ask` path is configured and verified. Supabase Free may pause after inactivity; hosted persistence, quotas, and cold-start behavior are unverified. Synthetic `signature_valid` flags are demo metadata, not cryptographic verification. Demo personas are simulated roles over synthetic data, not authentication.
 
 ## Conventions
 

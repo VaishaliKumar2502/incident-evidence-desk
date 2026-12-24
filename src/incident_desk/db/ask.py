@@ -19,7 +19,7 @@ from ..domain import (
     fmt_utc,
     parse_utc,
 )
-from ..presentation import cap_first, service_phrase
+from ..presentation import cap_first
 from . import repository as repo
 
 LATEST_CUTOFF = "9999-12-31T23:59:59Z"
@@ -360,8 +360,9 @@ def _access_gate(
         )
     decisions = [(r, db_access_decision(persona, r)) for r in relevant]
     readable = [r for r, d in decisions if d.can_read]
-    if not readable and relevant:
-        disc = next((d for _, d in decisions if d.can_discover), None)
+    unreadable = [d for _, d in decisions if not d.can_read]
+    if unreadable:
+        disc = next((d for d in unreadable if d.can_discover), None)
         if disc is not None:
             return (
                 Claim(
@@ -370,7 +371,7 @@ def _access_gate(
                     access_text,
                     [],
                     times,
-                    {"routing_metadata": disc.routing_metadata, "access": "discover_only"},
+                    {"access_request_route": disc.routing_metadata.get("access_request_route"), "access": "discover_only"},
                 ),
                 [],
             )
@@ -834,6 +835,14 @@ def _current_contact_claim(req: AskRequest, records: list[EvidenceRecord], cutof
     if not candidates:
         text = f"The current {service} contact cannot be confirmed from a published roster at {_short_hm(cutoff_dt)}."
         return [Claim("current_contact", Outcome.INSUFFICIENT_EVIDENCE, text, [], {}, {"as_known_at": cutoff}, display_text=text)]
+    contacts = {(row["primary_contact"], row["owner_team"]) for _, row in candidates}
+    if len(contacts) > 1:
+        text = f"Conflicting published roster entries cover {service} at {_short_hm(cutoff_dt)}; verify the paging contact with incident command."
+        return [Claim(
+            "current_contact", Outcome.NEEDS_REVIEW, text,
+            _dedupe_citations([_citation(rec, "contact_row") for rec, _ in candidates]),
+            {}, {"as_known_at": cutoff, "conflict": True}, display_text=text,
+        )]
     rec, row = sorted(candidates, key=lambda x: (parse_utc(x[1]["recorded_at_utc"]), x[0].version_id))[-1]
     cite = _citation(rec, "contact_row")
     q = (req.question or "").lower()
@@ -1007,7 +1016,8 @@ def handle_db_request(req: AskRequest, *, conn: Connection, revision_id: int | N
     cutoff = _cutoff(req)
     visible = repo.visible_source_versions_as_known(conn, revision_id=rev, as_known_at_utc=cutoff)
     records = _load_records(conn, visible)
-    _trace("fetch", "ok", visible_source_count=len(visible), logical_record_count=len(records))
+    # The trace is returned to callers; aggregate counts can reveal hidden files.
+    _trace("fetch", "ok")
     tasks = _interpret_db_question(req)
     _trace("access", "ok", persona=req.demo_persona, task_count=len(tasks))
     claims: list[Claim] = []
@@ -1042,7 +1052,7 @@ def handle_db_request(req: AskRequest, *, conn: Connection, revision_id: int | N
     statuses = [c.status for c in claims]
     if any(s == Outcome.UNAVAILABLE for s in statuses):
         outcome = Outcome.UNAVAILABLE
-    elif any(s == Outcome.ACCESS_REQUIRED for s in statuses) and not any(s == Outcome.ANSWERED for s in statuses):
+    elif any(s == Outcome.ACCESS_REQUIRED for s in statuses):
         outcome = Outcome.ACCESS_REQUIRED
     elif any(s == Outcome.NEEDS_REVIEW for s in statuses):
         outcome = Outcome.NEEDS_REVIEW

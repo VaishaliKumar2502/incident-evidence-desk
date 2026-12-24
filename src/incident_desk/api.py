@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from .access import normalize_persona
-from .db.ask import RevisionUnavailableError, db_access_decision, handle_db_request as handle_db_ask
+from .db.ask import RevisionUnavailableError, db_access_decision, db_normalize_persona, handle_db_request as handle_db_ask
 from .db.postgres import connect as db_connect
 from .domain import AskRequest, Outcome, parse_utc
 from .router import handle_request
@@ -26,7 +26,10 @@ _inference_seam = None
 
 
 def _db_url() -> str | None:
-    return os.environ.get("INCIDENT_DESK_DATABASE_URL") or None
+    url = os.environ.get("INCIDENT_DESK_DATABASE_URL") or None
+    if not url and (os.environ.get("VERCEL") or os.environ.get("INCIDENT_DESK_EVIDENCE_MODE") == "postgres"):
+        raise RevisionUnavailableError("published PostgreSQL evidence is not configured")
+    return url
 
 
 class QuotaExhaustedError(RuntimeError):
@@ -43,7 +46,7 @@ if not logger.handlers:
 
 def _log_event(request_id, outcome, http_status, duration_ms, stages, persona):
     # Structured log: no raw question, no secrets, no hidden source details for no_discover.
-    role = normalize_persona(persona)
+    role = db_normalize_persona(persona) if os.environ.get("INCIDENT_DESK_DATABASE_URL") else normalize_persona(persona)
     safe_stages = [
         {"stage": st.get("stage"), "status": st.get("status")}
         for st in (stages or [])
@@ -153,11 +156,16 @@ def ask(body: AskBody) -> JSONResponse:
                 "request_id": request_id, "diagnostics": {"request_id": request_id, "stages": trace}
             })
 
-    db_url = _db_url()
+    db_url = None
     try:
+        db_url = _db_url()
         if db_url:
             with db_connect(db_url) as conn:
-                resp = handle_db_ask(req, conn=conn, trace=trace)
+                # Pin the revision, policy events, typed facts, and citation spans
+                # to one database snapshot for the entire answer.
+                with conn.transaction():
+                    conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                    resp = handle_db_ask(req, conn=conn, trace=trace)
         else:
             resp = handle_request(req, trace=trace, source_lookup=_source_lookup)
     except (LookupError, RevisionUnavailableError, psycopg.Error):
@@ -200,7 +208,7 @@ def ask(body: AskBody) -> JSONResponse:
         "visibility_note": "Diagnostics are synthetic/access-filtered; raw question text is not logged.",
     }
     # For no_discover, redact stage details in response diagnostics too.
-    if normalize_persona(demo_persona) == "no_discover":
+    if (db_normalize_persona(demo_persona) if db_url else normalize_persona(demo_persona)) == "no_discover":
         payload["diagnostics"]["stages"] = [{"stage": s["stage"], "status": s["status"], "duration_ms": s.get("duration_ms",0), "detail": {"redacted": "hidden_by_policy"}} for s in trace]
         payload["diagnostics"]["access"] = "no_discover_redacted"
 

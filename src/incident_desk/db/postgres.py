@@ -23,7 +23,13 @@ def database_url(env: dict[str, str] | None = None) -> str:
 
 
 def connect(url: str | None = None) -> psycopg.Connection:
-    return psycopg.connect(url or database_url(), row_factory=dict_row)
+    # Supabase's shared transaction pooler does not support session-bound
+    # prepared statements. Disabling automatic preparation also works for
+    # direct local/admin connections and keeps both paths behaviorally alike.
+    return psycopg.connect(
+        url or database_url(), row_factory=dict_row,
+        prepare_threshold=None, connect_timeout=5,
+    )
 
 
 @contextmanager

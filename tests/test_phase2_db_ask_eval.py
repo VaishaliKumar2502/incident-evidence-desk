@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
+import time
 from collections import defaultdict
 from typing import Any
 
@@ -28,6 +32,11 @@ from test_phase2_postgres_ingestion import (
 @pytest.fixture(scope="session")
 def pg_url():
     yield from pg_tests.pg_url.__wrapped__()
+
+
+@pytest.fixture()
+def clean_db(pg_url):
+    return _fresh_db(pg_url)
 
 
 def _map_scenario(scenario_id: str) -> str:
@@ -145,6 +154,8 @@ def test_phase2_db_ask_gold_and_held_out_eval(pg_url, monkeypatch):
         "false_assertions": 0,
         "missed_abstentions_reviews": 0,
         "access_leaks": 0,
+        "citation_hydration_errors": 0,
+        "claim_support_failures": 0,
         "failures": [],
     }
 
@@ -224,12 +235,27 @@ def test_phase2_db_ask_gold_and_held_out_eval(pg_url, monkeypatch):
                 report["access_leaks"] += 1
                 issues.append("restricted content leaked")
             for claim in got_claims:
+                if claim["status"] == "ANSWERED":
+                    supported_kinds = {
+                        "ownership_at_time": {"ownership_registry"},
+                        "impact_scope_observed": {"alert"},
+                        "current_contact": {"roster"},
+                        "runbook_procedure": {"runbook"},
+                        "rollback_authorization": {"approval_grant", "approval_revocation"},
+                        "dependency_impact": {"dependency"},
+                    }.get(claim["claim_type"])
+                    cited_records = [records.get((c["source_id"], c["version_id"])) for c in claim.get("citations", [])]
+                    if supported_kinds and not any(rec is not None and rec.source_kind in supported_kinds for rec in cited_records):
+                        report["claim_support_failures"] += 1
+                        issues.append(f"{claim['claim_type']}: no cited source of the required evidence kind")
                 for cit in claim.get("citations", []):
-                    if "span_text" in cit or "locator" in cit:
-                        rec = records.get((cit["source_id"], cit["version_id"]))
-                        if rec is None or not db_access_decision(persona, rec).can_read:
-                            report["access_leaks"] += 1
-                            issues.append(f"unpermitted hydrated citation {cit['source_id']}@{cit['version_id']}#{cit['span_id']}")
+                    rec = records.get((cit["source_id"], cit["version_id"]))
+                    if rec is None or not db_access_decision(persona, rec).can_read:
+                        report["access_leaks"] += 1
+                        issues.append(f"unpermitted citation {cit['source_id']}@{cit['version_id']}#{cit['span_id']}")
+                    elif (span := rec.spans.get(cit["span_id"])) is None or cit.get("span_text") != span.text or cit.get("locator") != span.locator:
+                        report["citation_hydration_errors"] += 1
+                        issues.append(f"citation does not hydrate exact permitted span {cit['source_id']}@{cit['version_id']}#{cit['span_id']}")
 
             if issues:
                 report["failures"].append({
@@ -247,6 +273,7 @@ def test_phase2_db_ask_gold_and_held_out_eval(pg_url, monkeypatch):
         "total", "outcome_match", "expected_claim_matches", "expected_claims", "exact_text_matches",
         "required_citations_found", "required_citations", "forbidden_citations_found", "forbidden_citations",
         "false_assertions", "missed_abstentions_reviews", "access_leaks",
+        "citation_hydration_errors", "claim_support_failures",
     ):
         print(f"  {key}: {report[key]}")
     print(f"  split_totals: {dict(report['split_totals'])}")
@@ -254,3 +281,81 @@ def test_phase2_db_ask_gold_and_held_out_eval(pg_url, monkeypatch):
     for failure in report["failures"]:
         print(f"  {failure['case_id']} [{failure['split']}/{failure['scenario']}]: " + "; ".join(failure["issues"]))
     assert not report["failures"]
+
+
+def test_two_process_ask_sees_published_transfer_and_historical_owner(clean_db):
+    """The writer and a fresh API interpreter must use the same DB revision."""
+    request = {
+        "question": "Who owned checkout at the incident time?",
+        "service_id": "checkout", "event_time": "2026-03-01T03:10:00Z",
+        "demo_persona": "on_call_engineer",
+    }
+
+    def separate_api_process(body):
+        child = (
+            "import json,sys; from fastapi.testclient import TestClient; "
+            "from incident_desk.api import app; "
+            "r=TestClient(app).post('/ask',json=json.loads(sys.argv[1])); "
+            "print(json.dumps({'status':r.status_code,'body':r.json()}))"
+        )
+        env = {**os.environ, "INCIDENT_DESK_DATABASE_URL": clean_db}
+        result = subprocess.run(
+            [sys.executable, "-c", child, json.dumps(body)],
+            cwd=ROOT, env=env, capture_output=True, text=True, check=True,
+        )
+        return json.loads(result.stdout.strip())
+
+    with transaction(clean_db) as writer:
+        _import(writer, "data/corpus/base/registry/checkout_ownership_v1.csv", publish=True)
+    before = separate_api_process(request)
+    assert before["status"] == 200
+    assert before["body"]["outcome"] == "INSUFFICIENT_EVIDENCE"
+    old_revision = before["body"]["basis"]["revision_id"]
+
+    ingest_start = time.monotonic()
+    with transaction(clean_db) as writer:
+        first = _import(writer, "data/corpus/base/registry/checkout_ownership_v2.csv")
+        duplicate = _import(writer, "data/corpus/base/registry/checkout_ownership_v2.csv")
+        assert first["status"] == "imported"
+        assert duplicate["status"] == "idempotent"
+    ingest_committed = time.monotonic()
+    # An accepted candidate is still invisible until the pointer is published.
+    unpublished = separate_api_process(request)
+    assert unpublished["body"]["basis"]["revision_id"] == old_revision
+    assert unpublished["body"]["outcome"] == "INSUFFICIENT_EVIDENCE"
+
+    publish_start = time.monotonic()
+    with transaction(clean_db) as writer:
+        revision = repo.create_revision(writer, scenario_id="visibility_measurement")
+        old = repo.current_published_revision(writer)
+        assert old is not None
+        for member in repo.revision_members(writer, int(old["revision_id"])):
+            repo.add_revision_member(writer, revision, int(member["id"]), scenario_published_at_utc=member["scenario_published_at_utc"])
+        candidate = repo.get_source_version(writer, "REG-CHECKOUT", "v2")
+        assert candidate is not None
+        repo.add_revision_member(writer, revision, int(candidate["id"]), scenario_published_at_utc=candidate["manifest_scenario_published_at_utc"])
+        repo.publish_revision(writer, revision)
+    publish_committed = time.monotonic()
+    after = separate_api_process(request)
+    first_observed_answer = time.monotonic()
+    assert after["status"] == 200
+    assert after["body"]["basis"]["revision_id"] == revision != old_revision
+    assert after["body"]["claims"][0]["text"].startswith("Team Green owned checkout")
+    assert after["body"]["claims"][0]["citations"][0]["span_text"]
+    print("\nLocal E8 visibility observation:", json.dumps({
+        "import_commit_ms": round((ingest_committed - ingest_start) * 1000, 2),
+        "publish_commit_ms": round((publish_committed - publish_start) * 1000, 2),
+        "first_observed_answer_after_publish_commit_ms_upper_bound": round((first_observed_answer - publish_committed) * 1000, 2),
+        "revision_before": old_revision, "revision_after": revision,
+        "note": "Local process and DB; fictional source times are excluded. No derived index exists yet.",
+    }))
+
+    historical = separate_api_process({**request, "event_time": "2026-03-01T02:14:00Z"})
+    assert historical["body"]["basis"]["revision_id"] == after["body"]["basis"]["revision_id"]
+    assert historical["body"]["claims"][0]["text"].startswith("Team Blue owned checkout")
+
+    with transaction(clean_db) as writer:
+        replay = _import(writer, "data/corpus/base/registry/checkout_ownership_v1.csv", publish=True)
+        assert replay["status"] == "idempotent"
+    still_current = separate_api_process(request)
+    assert still_current["body"]["claims"][0]["text"].startswith("Team Green owned checkout")
