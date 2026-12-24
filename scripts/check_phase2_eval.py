@@ -49,6 +49,44 @@ def manifest_index(entries):
     return by_cit, by_path
 
 
+def _unescape_pdf_literal(raw: bytes) -> bytes:
+    out = bytearray()
+    i = 0
+    while i < len(raw):
+        if raw[i : i + 1] == b"\\" and i + 1 < len(raw):
+            n = raw[i + 1 : i + 2]
+            if n in (b"(", b")", b"\\"):
+                out.extend(n)
+                i += 2
+                continue
+            if n == b"n":
+                out.extend(b"\n")
+                i += 2
+                continue
+            if n == b"r":
+                out.extend(b"\r")
+                i += 2
+                continue
+            if n == b"t":
+                out.extend(b"\t")
+                i += 2
+                continue
+            if n in b"01234567":
+                j = i + 1
+                end = min(j + 3, len(raw))
+                while j < end and raw[j : j + 1] in b"01234567":
+                    j += 1
+                out.append(int(raw[i + 1 : j], 8))
+                i = j
+                continue
+            out.extend(n)
+            i += 2
+            continue
+        out.extend(raw[i : i + 1])
+        i += 1
+    return bytes(out)
+
+
 def extract_pdf_text(path: Path) -> str:
     pdftotext = shutil.which("pdftotext")
     if pdftotext:
@@ -58,9 +96,7 @@ def extract_pdf_text(path: Path) -> str:
     data = path.read_bytes()
     texts = []
     for m in re.finditer(rb"\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*(Tj|TJ)", data):
-        raw = m.group(1)
-        raw = raw.replace(rb"\\(", b"(").replace(rb"\\)", b")").replace(rb"\\\\", b"\\")
-        texts.append(raw.decode("latin-1", "replace"))
+        texts.append(_unescape_pdf_literal(m.group(1)).decode("latin-1", "replace"))
     return "\n".join(texts)
 
 
