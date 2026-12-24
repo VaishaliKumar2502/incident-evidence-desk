@@ -22,7 +22,7 @@
       "removed_files": [],
       "replaced_files": [
         {
-          "replaces": "data/corpus/base/registry/checkout_ownership_v2.csv publication timeline",
+          "replaces": "data/corpus/base/registry/checkout_ownership_v2.csv",
           "with": "data/corpus/variants/late/checkout_ownership_v2_late_arrival.jsonl",
           "fields": {"arrived_at_utc":"2026-03-01T03:05:00Z","ingested_at_utc":"2026-03-01T03:05:00Z","published_at_utc":"2026-03-01T03:05:30Z"}
         }

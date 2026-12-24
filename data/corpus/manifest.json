@@ -452,8 +452,8 @@
     },
     {
       "path": "data/corpus/variants/late/checkout_ownership_v2_late_arrival.jsonl",
-      "sha256": "38b01878e6c9bb98fa89192710dbc38d850136b29c7ef9100ed35ced3aabf120",
-      "bytes": 417,
+      "sha256": "e45402648b9c38be1ab2e5013b7565df946e2749881e6c13035125bed0596a8a",
+      "bytes": 456,
       "source_id": "REG-CHECKOUT",
       "version_id": "v2",
       "span_ids": [

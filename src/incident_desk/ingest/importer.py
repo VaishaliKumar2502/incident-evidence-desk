@@ -20,6 +20,12 @@ class ImportErrorWithReport(Exception):
         self.report = report
 
 
+NON_PUBLISHABLE_CLASSES = {
+    "invalid_malformed", "malicious_untrusted", "rejected_overlap_import",
+    "duplicate_import", "withdrawn_record", "test_metadata",
+}
+
+
 def load_manifest(repo_root: Path) -> dict[str, Any]:
     return json.loads((repo_root / "data/corpus/manifest.json").read_text())
 
@@ -95,7 +101,7 @@ def import_source(conn: Connection, repo_root: Path, source_path: str, *, publis
         repo.finish_import_attempt(conn, attempt_id, status="idempotent")
         return {"status": "idempotent", "source_version_id": existing["id"], "source_id": entry["source_id"], "version_id": entry["version_id"]}
 
-    if entry.get("authority_class") in {"invalid_malformed", "malicious_untrusted", "rejected_overlap_import", "duplicate_import"}:
+    if entry.get("authority_class") in NON_PUBLISHABLE_CLASSES:
         report = _quarantine_report(entry, [f"authority_class {entry.get('authority_class')} is not publishable as accepted truth"], sha256=result.file_sha256, byte_size=result.byte_size)
         _record_quarantine(db_url, entry, report, "NOT_PUBLISHABLE")
         raise ImportErrorWithReport("NOT_PUBLISHABLE", "source is quarantined by policy", report)
@@ -128,7 +134,18 @@ def import_source(conn: Connection, repo_root: Path, source_path: str, *, publis
         },
     )
     for span in parsed.spans:
-        repo.insert_span(conn, sv_id, {"span_id": span.span_id, "locator_type": span.locator_type, "locator": span.locator, "text": span.text})
+        if "@" in span.span_id and "#" in span.span_id:
+            logical_source, rest = span.span_id.split("@", 1)
+            logical_version, logical_span = rest.split("#", 1)
+        else:
+            logical_source, logical_version, logical_span = entry["source_id"], entry["version_id"], span.span_id
+        repo.insert_span(conn, sv_id, {
+            "span_id": span.span_id, "locator_type": span.locator_type,
+            "locator": span.locator, "text": span.text,
+            "citation_source_id": logical_source,
+            "citation_version_id": logical_version,
+            "citation_span_id": logical_span,
+        })
 
     for row in parsed.typed_rows.get("ownership", []):
         repo.insert_typed_record(conn, "ownership_records", {
@@ -170,6 +187,7 @@ def import_source(conn: Connection, repo_root: Path, source_path: str, *, publis
         cur = repo.current_published_revision(conn)
         if cur:
             for m in repo.revision_members(conn, int(cur["revision_id"])):
+                # replace previous accepted version of the same physical source ID
                 if m["source_id"] == entry["source_id"] and m["status"] == "accepted":
                     continue
                 if m["status"] == "accepted":

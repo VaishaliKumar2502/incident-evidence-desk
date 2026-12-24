@@ -131,6 +131,13 @@ def main():
         for cit in c.get("required_citations", []):
             if cit not in by_cit:
                 errors.append(f"{cid}: required citation not in manifest {cit}")
+            else:
+                known_at = c.get("as_known_at_utc")
+                base_entries = [e for e in by_cit[cit] if e.get("bundle") == "base"]
+                if known_at and base_entries and all(
+                    e.get("published_at_utc", "9999") > known_at for e in base_entries
+                ):
+                    errors.append(f"{cid}: required base citation {cit} was unpublished at {known_at}")
         v = c.get("variant")
         if v:
             vp = ROOT / ("data/corpus/" + v if not v.startswith("data/") else v)

@@ -1,5 +1,3 @@
-BEGIN;
-
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version TEXT PRIMARY KEY,
     applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -183,5 +181,3 @@ CREATE INDEX IF NOT EXISTS idx_ownership_service_effective ON ownership_records(
 CREATE INDEX IF NOT EXISTS idx_alerts_service_observed ON alert_records(service_id, observed_at_utc);
 CREATE INDEX IF NOT EXISTS idx_approval_grants_scope ON approval_grants(incident_id, service_id, action);
 CREATE INDEX IF NOT EXISTS idx_approval_revocations_scope ON approval_revocations(incident_id, service_id, action);
-
-COMMIT;

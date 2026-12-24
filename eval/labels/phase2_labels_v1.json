@@ -1,6 +1,6 @@
 {
   "version": "phase2-eval-v2",
-  "label_count": 50,
+  "label_count": 51,
   "labels": [
     {
       "case_id": "C01",
@@ -912,6 +912,23 @@
         "REG-CHECKOUT@v2#owner_row"
       ],
       "forbidden_citations": [],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C51",
+      "expected_outcome": "INSUFFICIENT_EVIDENCE",
+      "expected_claims": [
+        {
+          "claim_type": "current_contact",
+          "status": "INSUFFICIENT_EVIDENCE",
+          "text": "The current checkout contact cannot be confirmed from a published roster at 03:10Z."
+        }
+      ],
+      "required_citations": [],
+      "forbidden_citations": [
+        "ROSTER-CHECKOUT@v3#contact_row"
+      ],
       "reviewed": false,
       "review_notes": ""
     }

@@ -6,14 +6,18 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
+import uuid
 from pathlib import Path
 
-import psycopg
 import pytest
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
 
 from incident_desk.db import repository as repo
 from incident_desk.db.postgres import apply_migrations, transaction, connect
 from incident_desk.ingest.importer import import_source, ImportErrorWithReport
+from incident_desk.ingest.parse_original import parse_source_file
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -31,38 +35,47 @@ def _run(cmd, **kw):
 
 
 @pytest.fixture(scope="session")
-def pg_url(tmp_path_factory):
-    external = os.environ.get("INCIDENT_DESK_DATABASE_URL") or os.environ.get("DATABASE_URL")
-    if external:
-        yield external
-        return
-
+def pg_url():
+    # Never use the application's DATABASE_URL for destructive test setup.
+    external = os.environ.get("INCIDENT_DESK_TEST_DATABASE_URL")
     initdb = shutil.which("initdb")
     pg_ctl = shutil.which("pg_ctl")
     postgres = shutil.which("postgres")
-    if not (initdb and pg_ctl and postgres):
-        pytest.skip("No PostgreSQL binaries/service available (need initdb/pg_ctl/postgres or INCIDENT_DESK_DATABASE_URL)")
-
-    import tempfile
-    tmp = Path(tempfile.mkdtemp(prefix='iedpg_', dir='/tmp'))
-    data = tmp / "data"
-    sock = tmp / "sock"
-    sock.mkdir()
-    log = tmp / "postgres.log"
-    _run([initdb, "-D", str(data), "--auth=trust", "--username=postgres"])
-    port = _free_port()
-    _run([pg_ctl, "-D", str(data), "-w", "-l", str(log), "-o", f"-k {sock} -p {port} -h ''", "start"])
-    url = f"host={sock} port={port} dbname=postgres user=postgres"
+    tmp = None
+    if external:
+        base_url = external
+    else:
+        if not (initdb and pg_ctl and postgres):
+            pytest.skip("No PostgreSQL server; set INCIDENT_DESK_TEST_DATABASE_URL for an isolated test schema")
+        tmp = Path(tempfile.mkdtemp(prefix="iedpg_", dir="/tmp"))
+        data = tmp / "data"
+        sock = tmp / "sock"
+        sock.mkdir()
+        log = tmp / "postgres.log"
+        _run([initdb, "-D", str(data), "--auth=trust", "--username=postgres"])
+        port = _free_port()
+        _run([pg_ctl, "-D", str(data), "-w", "-l", str(log), "-o", f"-k {sock} -p {port} -h ''", "start"])
+        base_url = f"host={sock} port={port} dbname=postgres user=postgres"
+    schema = "ied_test_" + uuid.uuid4().hex
     try:
-        yield url
+        with connect(base_url) as conn:
+            conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        yield make_conninfo(base_url, options=f"-c search_path={schema}")
     finally:
-        subprocess.run([pg_ctl, "-D", str(data), "-m", "fast", "stop"], capture_output=True, text=True)
-        shutil.rmtree(tmp, ignore_errors=True)
+        with connect(base_url) as conn:
+            conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+        if tmp is not None:
+            subprocess.run([pg_ctl, "-D", str(data), "-m", "fast", "stop"], capture_output=True, text=True)
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _fresh_db(pg_url):
+    # search_path points to a session-generated schema, never public.
     with connect(pg_url) as conn:
-        conn.execute("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;")
+        schema = conn.execute("SELECT current_schema() AS name").fetchone()["name"]
+        assert schema.startswith("ied_test_")
+        conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+        conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         conn.commit()
     apply_migrations(pg_url)
     return pg_url
@@ -107,7 +120,8 @@ def test_base_import_publish_and_exact_span_trace(clean_db):
 
         row = conn.execute(
             """
-            SELECT sv.source_id, sv.version_id, sv.original_path, sp.span_id, sp.locator, sp.text, o.owner_team
+            SELECT sv.source_id, sv.version_id, sv.original_path, sp.span_id, sp.locator, sp.text,
+                   sp.citation_source_id, sp.citation_version_id, sp.citation_span_id, o.owner_team
             FROM ownership_records o
             JOIN source_spans sp ON sp.source_version_id=o.source_version_id AND sp.span_id=o.span_id
             JOIN source_versions sv ON sv.id=o.source_version_id
@@ -118,6 +132,7 @@ def test_base_import_publish_and_exact_span_trace(clean_db):
         assert row["locator"] == "row:1"
         csv_line = (ROOT / row["original_path"]).read_text().splitlines()[1]
         assert row["text"] == csv_line
+        assert (row["citation_source_id"], row["citation_version_id"], row["citation_span_id"]) == ("REG-CHECKOUT", "v1", "owner_row")
         assert f"{row['source_id']}@{row['version_id']}#{row['span_id']}" == "REG-CHECKOUT@v1#owner_row"
 
 
@@ -190,13 +205,13 @@ def _build_scenario(pg_url, scenario_id: str):
     scenario = next(s for s in _scenarios() if s["scenario_id"] == scenario_id)
     added = set(scenario["added_files"])
     removed = set(scenario["removed_files"])
-    replaced = {r["with"] for r in scenario["replaced_files"]}
+    replaced = {r["replaces"] for r in scenario["replaced_files"]}
     quarantine_paths = []
     with transaction(clean_db) as conn:
         rev = repo.create_revision(conn, scenario_id=scenario_id, note=f"scenario {scenario_id}", status="draft")
         for entry in _manifest()["entries"]:
             path = entry["path"]
-            if path in removed or path in replaced or (entry["bundle"] == "base" and added and path.endswith("checkout_ownership_v2.csv") and scenario_id == "late_arrival_unpublished"):
+            if path in removed or path in replaced:
                 continue
             if entry["authority_class"] in QUARANTINED_CLASSES:
                 if path in added:
@@ -226,15 +241,28 @@ def test_all_scenario_bundles_and_exact_original_spans(pg_url):
             _import(conn, entry["path"])
             sv = repo.get_source_version(conn, entry["source_id"], entry["version_id"])
             assert sv is not None
-            spans = conn.execute("SELECT span_id, locator, text FROM source_spans WHERE source_version_id=%s", (int(sv["id"]),)).fetchall()
+            spans = conn.execute("SELECT span_id, locator, text, citation_source_id, citation_version_id, citation_span_id FROM source_spans WHERE source_version_id=%s", (int(sv["id"]),)).fetchall()
             assert spans
+            original = parse_source_file(ROOT / entry["path"], entry)
+            assert {s["span_id"]: (s["locator"], s["text"]) for s in spans} == {
+                s.span_id: (s.locator, s.text) for s in original.spans
+            }
+            expected_citations = {
+                marker.replace(":", "@", 1) if ":" in marker and "#" in marker
+                else f"{entry['source_id']}@{entry['version_id']}#{marker}"
+                for marker in entry["span_ids"]
+            }
+            assert {
+                f"{s['citation_source_id']}@{s['citation_version_id']}#{s['citation_span_id']}"
+                for s in spans
+            } == expected_citations
             for sp in spans:
                 assert sp["text"]
                 if entry["format"] == "csv":
                     assert sp["text"] in (ROOT / entry["path"]).read_text()
                     assert sp["locator"].startswith("row:")
-                elif entry["format"] in {"md", "txt", "pdf"}:
-                    assert sp["text"][:24] in (ROOT / entry["path"]).read_text(errors="replace") or entry["format"] == "pdf"
+                elif entry["format"] in {"md", "txt"}:
+                    assert sp["text"][:24] in (ROOT / entry["path"]).read_text()
     for scenario in scenarios:
         for path in scenario["added_files"]:
             entry = next(e for e in manifest["entries"] if e["path"] == path)
@@ -263,7 +291,7 @@ def test_all_scenario_bundles_and_exact_original_spans(pg_url):
 
 def test_two_clock_canonical_vs_late_arrival(pg_url):
     canonical_rev, _ = _build_scenario(pg_url, "canonical_base")
-    with connect(clean_db) as conn:
+    with connect(pg_url) as conn:
         canonical = repo.visible_ownership_as_known(
             conn,
             revision_id=canonical_rev,
@@ -311,7 +339,7 @@ def test_changed_bytes_same_id_quarantine(clean_db, tmp_path):
         if e["path"] == "data/corpus/base/registry/checkout_ownership_v1.csv":
             e["sha256"] = _hashlib.sha256(data).hexdigest()
             e["bytes"] = len(data)
-    (copy_root / "manifest.json").write_text(json.dumps(m, indent=2) + "\n")
+    (copy_root / "data/corpus/manifest.json").write_text(json.dumps(m, indent=2) + "\n")
 
     with pytest.raises(ImportErrorWithReport) as exc:
         with transaction(clean_db) as conn:
@@ -324,10 +352,10 @@ def test_changed_bytes_same_id_quarantine(clean_db, tmp_path):
         assert q["error_code"] == "IMMUTABLE_ID_CONFLICT"
 
 
-def test_access_policy_change_and_conflict_visibility(clean_db):
-    rev, quarantined = _build_scenario(clean_db, "conflicting_registry")
+def test_access_policy_change_and_conflict_visibility(pg_url):
+    rev, quarantined = _build_scenario(pg_url, "conflicting_registry")
     assert quarantined == []
-    with connect(clean_db) as conn:
+    with connect(pg_url) as conn:
         conflict = repo.visible_ownership_as_known(
             conn, revision_id=rev, as_known_at_utc="2026-03-01T03:02:00Z", service_id="checkout", event_time_utc="2026-03-01T03:02:00Z"
         )
@@ -335,13 +363,18 @@ def test_access_policy_change_and_conflict_visibility(clean_db):
             "REG-CHECKOUT-CONFLICT@v2a#owner_row",
             "REG-CHECKOUT-CONFLICT@v2b#owner_row",
         }
-        assert {r["owner_team"] for r in conflict} == {"Team Green", "Team Blue"}
+        assert {r["owner_team"] for r in conflict} == {"Team Green", "Team Purple"}
+    restricted_rev, _ = _build_scenario(pg_url, "restricted")
+    with connect(pg_url) as conn:
         restricted = repo.get_source_version(conn, "NOTE-INC104-RESTRICTED", "v1")
         assert restricted["access_rule"] == "restricted_discover_read_security_only"
         repo.update_source_access_rule(conn, int(restricted["id"]), "internal_on_call")
-        changed = repo.get_source_version(conn, "NOTE-INC104-RESTRICTED", "v1")
-        assert changed["access_rule"] == "internal_on_call"
+        assert repo.effective_source_access_rule(conn, int(restricted["id"])) == "internal_on_call"
+        visible = repo.visible_source_versions_as_known(conn, revision_id=restricted_rev, as_known_at_utc="2026-03-01T03:10:00Z")
+        assert next(r for r in visible if r["source_id"] == "NOTE-INC104-RESTRICTED")["effective_access_rule"] == "internal_on_call"
+        assert repo.get_source_version(conn, "NOTE-INC104-RESTRICTED", "v1")["access_rule"] == "restricted_discover_read_security_only"
         repo.update_source_access_rule(conn, int(restricted["id"]), "restricted_discover_read_security_only")
+        assert repo.effective_source_access_rule(conn, int(restricted["id"])) == "restricted_discover_read_security_only"
         conn.commit()
 
 
@@ -362,5 +395,7 @@ def test_atomic_publish_visibility_two_connections(clean_db):
         cur_after = repo.current_published_revision(reader)
         assert int(cur_after["revision_id"]) != rev_before
         members = {f"{m['source_id']}@{m['version_id']}" for m in repo.revision_members(reader, int(cur_after["revision_id"]))}
-        assert "REG-CHECKOUT@v1" in members and "REG-CHECKOUT@v2" in members
+        # publish --source-path carries accepted members forward but replaces prior version of same source_id
+        assert "REG-CHECKOUT@v2" in members
+        assert "REG-CHECKOUT@v1" not in members
         assert "REG-CHECKOUT@v99-overlap" not in members

@@ -29,13 +29,15 @@ Later explicit owner decisions supersede product proposals in the source documen
 | [`docs/progress.md`](docs/progress.md) | Per-step status, phase gate status, OPEN Phase 1 spikes, reconciliation notes, next step, and change log |
 | [`docs/architecture.md`](docs/architecture.md) | Phase 1 draft architecture (proposed/implemented labels; no unverified implementation claims) |
 
-## Phase 2 repository layout (planned, not built)
+## Phase 2 repository layout (ingestion slice)
 
 - `data/corpus/base/` — committed original synthetic source files (CSV ownership export, text-extractable PDF runbook, Markdown/TXT notes/procedure material, structured alert/approval/revocation/roster/dependency exports).
 - `data/corpus/variants/` — isolated malformed/conflicting/missing/restricted/late/corrected/withdrawn/malicious scenarios.
 - `data/corpus/manifest.json` — reproducible manifest with stable IDs, versions, relative paths, SHA-256 hashes, parser/source kind.
 - `eval/` — labeled evaluation cases with expected/forbidden claims and citation IDs.
 - `src/incident_desk/fixtures.py` — **transitional Phase 1 test/demo adapter only**; not the original corpus and not parser-dependent.
+
+The original synthetic files, manifest, 51 evaluation cases, PostgreSQL schema, and controlled ingestion CLI are in the repository. See [`docs/phase2-ingestion-operations.md`](docs/phase2-ingestion-operations.md) for local commands and safety boundaries. The public `/ask` route still uses the Phase 1 fixture adapter; consuming published PostgreSQL revisions, citation hydration, index watermarks, hosted deployment, and live freshness measurements are remaining Phase 2 work.
 
 Vercel is the chosen public FastAPI demo host; PostgreSQL is the chosen database family. Hosted deployment, free-account eligibility, quotas, persistence, and cold-start behavior are unverified. Synthetic `signature_valid` flags are demo metadata, not cryptographic verification. Demo personas are simulated roles over synthetic data.
 

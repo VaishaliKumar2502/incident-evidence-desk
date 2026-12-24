@@ -45,10 +45,12 @@ def insert_source_version(conn: Connection, record: dict[str, Any]) -> int:
 def insert_span(conn: Connection, source_version_id: int, span: dict[str, Any]) -> None:
     conn.execute(
         """
-        INSERT INTO source_spans(source_version_id, span_id, locator_type, locator, text)
-        VALUES (%s,%s,%s,%s,%s)
+        INSERT INTO source_spans(source_version_id, span_id, locator_type, locator, text,
+                                 citation_source_id, citation_version_id, citation_span_id)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
         """,
-        (source_version_id, span["span_id"], span["locator_type"], span["locator"], span["text"]),
+        (source_version_id, span["span_id"], span["locator_type"], span["locator"], span["text"],
+         span["citation_source_id"], span["citation_version_id"], span["citation_span_id"]),
     )
 
 
@@ -104,6 +106,18 @@ def add_revision_member(conn: Connection, revision_id: int, source_version_id: i
 
 
 def publish_revision(conn: Connection, revision_id: int) -> None:
+    # Two ingestion workers must not race to replace the single visible pointer.
+    conn.execute("SELECT pg_advisory_xact_lock(913072116)")
+    candidate = conn.execute("SELECT status FROM corpus_revisions WHERE revision_id=%s FOR UPDATE", (revision_id,)).fetchone()
+    if candidate is None or candidate["status"] != "draft":
+        raise ValueError("only a draft revision may be published")
+    # An empty revision is valid when the last eligible source is withdrawn.
+    # The controlled CLI still requires a nonempty input selection.
+    if conn.execute(
+        """SELECT 1 FROM corpus_revision_members m JOIN source_versions sv ON sv.id=m.source_version_id
+           WHERE m.revision_id=%s AND sv.status <> 'accepted' LIMIT 1""", (revision_id,),
+    ).fetchone():
+        raise ValueError("cannot publish a withdrawn, corrected, or quarantined source")
     conn.execute("UPDATE corpus_revisions SET status='superseded' WHERE status='published' AND revision_id <> %s", (revision_id,))
     conn.execute("UPDATE corpus_revisions SET status='published' WHERE revision_id=%s", (revision_id,))
     conn.execute(
@@ -157,7 +171,25 @@ def mark_source_status(conn: Connection, source_version_id: int, status: str) ->
 
 
 def update_source_access_rule(conn: Connection, source_version_id: int, access_rule: str) -> None:
-    conn.execute("UPDATE source_versions SET access_rule=%s WHERE id=%s", (access_rule, source_version_id))
+    if not get_source_version_by_id(conn, source_version_id):
+        raise KeyError(f"unknown source version id {source_version_id}")
+    conn.execute(
+        "INSERT INTO source_access_events(source_version_id, access_rule) VALUES (%s,%s)",
+        (source_version_id, access_rule),
+    )
+
+
+def effective_source_access_rule(conn: Connection, source_version_id: int) -> str:
+    row = conn.execute(
+        """SELECT COALESCE(
+             (SELECT access_rule FROM source_access_events WHERE source_version_id=%s ORDER BY id DESC LIMIT 1),
+             (SELECT access_rule FROM source_versions WHERE id=%s)
+           ) AS access_rule""",
+        (source_version_id, source_version_id),
+    ).fetchone()
+    if row is None or row["access_rule"] is None:
+        raise KeyError(f"unknown source version id {source_version_id}")
+    return str(row["access_rule"])
 
 
 def visible_source_versions_as_known(
@@ -174,11 +206,13 @@ def visible_source_versions_as_known(
     return list(
         conn.execute(
             """
-            SELECT sv.*, m.scenario_published_at_utc
+            SELECT sv.*, m.scenario_published_at_utc,
+                   COALESCE((SELECT e.access_rule FROM source_access_events e
+                             WHERE e.source_version_id=sv.id ORDER BY e.id DESC LIMIT 1), sv.access_rule)
+                   AS effective_access_rule
             FROM corpus_revision_members m
             JOIN source_versions sv ON sv.id=m.source_version_id
             WHERE m.revision_id=%s
-              AND sv.status='accepted'
               AND m.scenario_published_at_utc IS NOT NULL
               AND m.scenario_published_at_utc <= %s::timestamptz
             ORDER BY sv.source_id, sv.version_id
@@ -193,6 +227,9 @@ def visible_ownership_as_known(conn: Connection, *, revision_id: int, as_known_a
         conn.execute(
             """
             SELECT sv.source_id, sv.version_id, m.scenario_published_at_utc, sv.ingested_at_utc,
+                   COALESCE((SELECT e.access_rule FROM source_access_events e
+                             WHERE e.source_version_id=sv.id ORDER BY e.id DESC LIMIT 1), sv.access_rule)
+                   AS effective_access_rule,
                    o.owner_team, o.effective_from_utc, o.effective_to_utc, o.recorded_at_utc,
                    sp.text AS span_text, sp.locator, sp.span_id
             FROM corpus_revision_members m
@@ -200,7 +237,6 @@ def visible_ownership_as_known(conn: Connection, *, revision_id: int, as_known_a
             JOIN ownership_records o ON o.source_version_id=sv.id
             JOIN source_spans sp ON sp.source_version_id=sv.id AND sp.span_id=o.span_id
             WHERE m.revision_id=%s
-              AND sv.status='accepted'
               AND m.scenario_published_at_utc IS NOT NULL
               AND m.scenario_published_at_utc <= %s::timestamptz
               AND o.service_id=%s

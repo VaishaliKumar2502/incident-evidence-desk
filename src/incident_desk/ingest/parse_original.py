@@ -90,8 +90,8 @@ def parse_csv(path: Path, manifest_entry: dict[str, Any]) -> ParsedSource:
                     "effective_from_utc": _opt_utc(row.get("effective_from_utc")),
                     "effective_to_utc": _opt_utc(row.get("effective_to_utc")),
                     "signed": True,
-                    "signature_valid": _norm_bool(row.get("signature_valid", True)),
-                    "approval_status": row.get("status") or ("approved" if _norm_bool(row.get("approved", True)) else "rejected"),
+                    "signature_valid": _norm_bool(row.get("signature_valid")),
+                    "approval_status": "approved" if _norm_bool(row.get("approved")) else "rejected",
                     "supersedes_version_id": row.get("corrects_version_id") or None,
                     "source_id": source_id,
                     "version_id": version_id,
@@ -163,8 +163,8 @@ def parse_jsonl(path: Path, manifest_entry: dict[str, Any]) -> ParsedSource:
                     "effective_from_utc": _opt_utc(obj["effective_from_utc"]),
                     "effective_to_utc": _opt_utc(obj.get("effective_to_utc")),
                     "signed": True,
-                    "signature_valid": _norm_bool(obj.get("signature_valid", True)),
-                    "approval_status": obj.get("status", "approved"),
+                    "signature_valid": _norm_bool(obj.get("signature_valid")),
+                    "approval_status": "approved" if _norm_bool(obj.get("approved")) else "rejected",
                     "supersedes_version_id": None,
                 }
             )
@@ -189,7 +189,7 @@ def parse_json(path: Path, manifest_entry: dict[str, Any]) -> ParsedSource:
                 "action": obj["action"],
                 "revoked": bool(obj.get("revoked", True)),
                 "signed": True,
-                "signature_valid": _norm_bool(obj.get("signature_valid", True)),
+                "signature_valid": _norm_bool(obj.get("signature_valid")),
                 "recorded_at_utc": _opt_utc(obj["recorded_at_utc"]),
                 "effective_at_utc": _opt_utc(obj["effective_at_utc"]),
                 "revokes_source_id": obj["revokes_source_id"],
@@ -204,9 +204,9 @@ def parse_json(path: Path, manifest_entry: dict[str, Any]) -> ParsedSource:
                 "incident_id": obj["incident_id"],
                 "service_id": obj["service"],
                 "action": obj["action"],
-                "approved": bool(obj.get("approved", True)),
+                "approved": _norm_bool(obj.get("approved")),
                 "signed": True,
-                "signature_valid": _norm_bool(obj.get("signature_valid", True)),
+                "signature_valid": _norm_bool(obj.get("signature_valid")),
                 "recorded_at_utc": _opt_utc(obj["recorded_at_utc"]),
                 "effective_from_utc": _opt_utc(obj["effective_from_utc"]),
                 "effective_to_utc": _opt_utc(obj.get("effective_to_utc")),
@@ -286,8 +286,10 @@ def parse_pdf(path: Path, manifest_entry: dict[str, Any]) -> ParsedSource:
         if current and current_lines:
             # normalize to manifest-friendly span ids
             span_id = current
-            if span_id == 'rollback': span_id = 'rollback_guard'
-            if span_id == 'escalation': span_id = 'escalation_note'
+            if span_id == 'rollback':
+                span_id = 'rollback_guard'
+            if span_id == 'escalation':
+                span_id = 'escalation_note'
             spans.append(_span(span_id, "pdf_paragraph", f"page:{current_page} paragraph:{span_id}", "\n".join(current_lines).strip()))
         current = None
         current_lines = []

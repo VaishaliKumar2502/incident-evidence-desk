@@ -1,6 +1,6 @@
 {
   "version": "phase2-eval-v2",
-  "case_count": 50,
+  "case_count": 51,
   "cases": [
     {
       "case_id": "C01",
@@ -361,7 +361,7 @@
       "service": "checkout",
       "incident_id": "INC-104",
       "event_time_utc": "2026-03-01T02:14:00Z",
-      "as_known_at_utc": "2026-03-01T03:10:00Z",
+      "as_known_at_utc": "2026-03-01T04:10:00Z",
       "requested_parts": [
         "impact_scope",
         "ownership_at_time",
@@ -393,7 +393,7 @@
       "forbidden_citations": [
         "NOTE-CHAT-UNVERIFIED@v1#claim"
       ],
-      "notes": "Multi-document: symptoms + historical owner + current contact are distinct claims.",
+      "notes": "Multi-document: symptoms + historical owner + current contact are distinct claims. Roster published at 04:05:10Z; this answer is as known at 04:10Z.",
       "expected_outcome": "ANSWERED"
     },
     {
@@ -406,7 +406,7 @@
       "service": "checkout",
       "incident_id": "INC-104",
       "event_time_utc": "2026-03-01T02:14:00Z",
-      "as_known_at_utc": "2026-03-01T03:10:00Z",
+      "as_known_at_utc": "2026-03-01T04:10:00Z",
       "requested_parts": [
         "impact_scope",
         "ownership_at_time",
@@ -438,7 +438,7 @@
       "forbidden_citations": [
         "NOTE-CHAT-UNVERIFIED@v1#claim"
       ],
-      "notes": "Multi-document: symptoms + historical owner + current contact are distinct claims.",
+      "notes": "Multi-document: symptoms + historical owner + current contact are distinct claims. Roster published at 04:05:10Z; this answer is as known at 04:10Z.",
       "expected_outcome": "ANSWERED"
     },
     {
@@ -866,7 +866,7 @@
       "service": "checkout",
       "incident_id": "INC-104",
       "event_time_utc": null,
-      "as_known_at_utc": "2026-03-01T03:10:00Z",
+      "as_known_at_utc": "2026-03-01T04:10:00Z",
       "requested_parts": [
         "current_contact"
       ],
@@ -881,7 +881,7 @@
         "ROSTER-CHECKOUT@v3#contact_row"
       ],
       "forbidden_citations": [],
-      "notes": "Roster contact.",
+      "notes": "Roster contact. Roster published at 04:05:10Z; this answer is as known at 04:10Z.",
       "expected_outcome": "ANSWERED"
     },
     {
@@ -894,7 +894,7 @@
       "service": "checkout",
       "incident_id": "INC-104",
       "event_time_utc": null,
-      "as_known_at_utc": "2026-03-01T03:10:00Z",
+      "as_known_at_utc": "2026-03-01T04:10:00Z",
       "requested_parts": [
         "current_contact"
       ],
@@ -909,7 +909,7 @@
         "ROSTER-CHECKOUT@v3#contact_row"
       ],
       "forbidden_citations": [],
-      "notes": "Held-out.",
+      "notes": "Held-out. Roster published at 04:05:10Z; this answer is as known at 04:10Z.",
       "expected_outcome": "ANSWERED"
     },
     {
@@ -922,7 +922,7 @@
       "service": "checkout",
       "incident_id": "INC-104",
       "event_time_utc": "2026-03-01T02:14:00Z",
-      "as_known_at_utc": "2026-03-01T03:10:00Z",
+      "as_known_at_utc": "2026-03-01T04:10:00Z",
       "requested_parts": [
         "ownership_at_time"
       ],
@@ -938,7 +938,7 @@
         "ROSTER-CHECKOUT@v3#contact_row"
       ],
       "forbidden_citations": [],
-      "notes": "Roster not ownership authority.",
+      "notes": "Roster not ownership authority. Roster published at 04:05:10Z; this answer is as known at 04:10Z.",
       "expected_outcome": "ANSWERED"
     },
     {
@@ -1327,7 +1327,7 @@
       "service": "shipping",
       "incident_id": null,
       "event_time_utc": null,
-      "as_known_at_utc": "2026-03-01T03:10:00Z",
+      "as_known_at_utc": "2026-03-01T04:10:00Z",
       "requested_parts": [
         "current_contact"
       ],
@@ -1342,7 +1342,7 @@
         "ROSTER-SHIPPING@v3#contact_row"
       ],
       "forbidden_citations": [],
-      "notes": "Covers other service.",
+      "notes": "Covers other service. Roster published at 04:05:10Z; this answer is as known at 04:10Z.",
       "expected_outcome": "ANSWERED"
     },
     {
@@ -1488,6 +1488,34 @@
       "forbidden_citations": [],
       "variant": "variants/out_of_order_duplicate/checkout_ownership_v2_duplicate.jsonl",
       "notes": "Idempotent duplicate."
+    },
+    {
+      "case_id": "C51",
+      "split": "held_out",
+      "scenario": "current_contact",
+      "question": "Who is the current on-call contact for checkout?",
+      "phrasing": "direct",
+      "persona": "on_call_engineer",
+      "service": "checkout",
+      "incident_id": "INC-104",
+      "event_time_utc": null,
+      "as_known_at_utc": "2026-03-01T03:10:00Z",
+      "requested_parts": [
+        "current_contact"
+      ],
+      "expected_claims": [
+        {
+          "claim_type": "current_contact",
+          "status": "INSUFFICIENT_EVIDENCE",
+          "text": "The current checkout contact cannot be confirmed from a published roster at 03:10Z."
+        }
+      ],
+      "required_citations": [],
+      "forbidden_citations": [
+        "ROSTER-CHECKOUT@v3#contact_row"
+      ],
+      "notes": "Roster is not published until 04:05:10Z; do not cite future contact.",
+      "expected_outcome": "INSUFFICIENT_EVIDENCE"
     }
   ]
 }

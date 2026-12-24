@@ -21,7 +21,7 @@ def withdraw_source_version(conn: Connection, *, source_id: str, version_id: str
             if int(m["id"]) == int(sv["id"]):
                 continue
             if m["status"] == "accepted":
-                repo.add_revision_member(conn, new_rev, int(m["id"]))
+                repo.add_revision_member(conn, new_rev, int(m["id"]), scenario_published_at_utc=m["scenario_published_at_utc"])
         repo.publish_revision(conn, new_rev)
     return {"status": "withdrawn", "source_version_id": int(sv["id"]), "published_revision_id": new_rev}
 
@@ -40,7 +40,7 @@ def correct_source_version(conn: Connection, *, source_id: str, old_version_id: 
             if int(m["id"]) == int(old["id"]):
                 continue
             if m["status"] == "accepted":
-                repo.add_revision_member(conn, rev_id, int(m["id"]))
-    repo.add_revision_member(conn, rev_id, int(new["id"]))
+                repo.add_revision_member(conn, rev_id, int(m["id"]), scenario_published_at_utc=m["scenario_published_at_utc"])
+    repo.add_revision_member(conn, rev_id, int(new["id"]), scenario_published_at_utc=new["manifest_scenario_published_at_utc"])
     repo.publish_revision(conn, rev_id)
     return {"status": "corrected", "old_source_version_id": int(old["id"]), "new_source_version_id": int(new["id"]), "published_revision_id": rev_id}

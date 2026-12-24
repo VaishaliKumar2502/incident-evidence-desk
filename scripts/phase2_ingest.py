@@ -8,7 +8,7 @@ from pathlib import Path
 from incident_desk.db.postgres import apply_migrations, database_url, migration_status, transaction
 from incident_desk.db import repository as repo
 from incident_desk.db.admin import correct_source_version, withdraw_source_version
-from incident_desk.ingest.importer import import_source, load_manifest, validate_only, ImportErrorWithReport
+from incident_desk.ingest.importer import import_source, load_manifest, manifest_entry_for_path, validate_only, ImportErrorWithReport
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -39,16 +39,21 @@ def cmd_publish(args):
             entry_paths = [e["path"] for e in manifest["entries"] if e.get("bundle") == "base" and e.get("authority_class") not in {"test_metadata"}]
         else:
             raise SystemExit("provide --source-path or --bundle base")
-        # import missing accepted sources then publish as one revision
+        # Import and publish all requested sources in one transaction. An invalid
+        # file aborts the entire candidate, while its quarantine report is saved
+        # in a separate restricted transaction by import_source.
         rev = repo.create_revision(conn, scenario_id=args.scenario, note=args.note or "manual publish", status="draft")
         imported = []
+        cur = repo.current_published_revision(conn)
+        if cur and args.source_path:
+            for member in repo.revision_members(conn, int(cur["revision_id"])):
+                if member["status"] == "accepted":
+                    repo.add_revision_member(
+                        conn, rev, int(member["id"]),
+                        scenario_published_at_utc=member["scenario_published_at_utc"],
+                    )
         for source_path in entry_paths:
-            try:
-                r = import_source(conn, ROOT, source_path, publish=False, scenario_id=args.scenario)
-            except ImportErrorWithReport as e:
-                # quarantined/non-publishable entries are reported but do not publish
-                imported.append({"source_path": source_path, "status": "quarantined", "error": e.code})
-                continue
+            r = import_source(conn, ROOT, source_path, publish=False, scenario_id=args.scenario)
             imported.append({"source_path": source_path, **r})
             sv = repo.get_source_version(conn, r["source_id"], r["version_id"])
             if sv and sv["status"] == "accepted":
@@ -57,7 +62,11 @@ def cmd_publish(args):
                 for m in existing_members:
                     if m["source_id"] == sv["source_id"]:
                         conn.execute("DELETE FROM corpus_revision_members WHERE revision_id=%s AND source_version_id=%s", (rev, int(m["id"])))
-                repo.add_revision_member(conn, rev, int(sv["id"]))
+                entry = manifest_entry_for_path(manifest, source_path)
+                repo.add_revision_member(
+                    conn, rev, int(sv["id"]),
+                    scenario_published_at_utc=entry.get("published_at_utc"),
+                )
         repo.publish_revision(conn, rev)
         out = {"status": "published", "revision_id": rev, "items": imported}
     print(json.dumps(out, indent=2, sort_keys=True))
@@ -135,7 +144,11 @@ def main():
     c.set_defaults(func=cmd_correct)
 
     args = p.parse_args()
-    raise SystemExit(args.func(args))
+    try:
+        raise SystemExit(args.func(args))
+    except ImportErrorWithReport as exc:
+        print(json.dumps({"status": "quarantined", "error": exc.code, "report": exc.report}, indent=2, sort_keys=True))
+        raise SystemExit(2) from exc
 
 
 if __name__ == "__main__":

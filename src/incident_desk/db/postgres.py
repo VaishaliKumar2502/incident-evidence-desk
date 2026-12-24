@@ -40,6 +40,8 @@ def _migration_files() -> list[Path]:
 def apply_migrations(url: str | None = None) -> list[str]:
     applied: list[str] = []
     with transaction(url) as conn:
+        # Serialize concurrent migration runners within this database.
+        conn.execute("SELECT pg_advisory_xact_lock(913072115)")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS schema_migrations (

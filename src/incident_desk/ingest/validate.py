@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from incident_desk.domain import parse_utc
-from .parse_original import PARSER_VERSION, ParsedSource, parse_source_file, read_bytes, sha256_bytes
+from .parse_original import ParsedSource, parse_source_file, read_bytes, sha256_bytes
 
 
 @dataclass
@@ -34,7 +34,11 @@ def validate_manifest_entry(entry: dict[str, Any], repo_root: Path) -> list[str]
     for k in required:
         if k not in entry:
             errors.append(f"manifest missing {k}")
-    p = repo_root / entry.get("path", "")
+    corpus_root = (repo_root / "data/corpus").resolve()
+    p = (repo_root / entry.get("path", "")).resolve()
+    if not p.is_relative_to(corpus_root) or p == corpus_root:
+        errors.append("manifest path must remain within data/corpus")
+        return errors
     if not p.exists():
         errors.append(f"manifest path missing: {entry.get('path')}")
         return errors
@@ -62,6 +66,8 @@ def cross_check(entry: dict[str, Any], parsed: ParsedSource) -> list[str]:
             remaining.remove(span_id)
         else:
             errors.append(f"manifest span missing from parsed output: {expected} (span_id={span_id})")
+    if remaining:
+        errors.append(f"parsed spans absent from manifest: {remaining}")
     if not expected_spans and len(parsed_ids) != 1:
         errors.append(f"manifest has no span_ids for source with {len(parsed_ids)} parsed spans")
     compact_ids = [x for x in expected_spans if ":" in x and "#" in x]
@@ -82,6 +88,18 @@ def cross_check(entry: dict[str, Any], parsed: ParsedSource) -> list[str]:
             # synthetic signature flags are metadata only
             if "signature_valid" in row and row["signature_valid"] not in {True, False}:
                 errors.append("signature_valid must be boolean metadata")
+    for kind in ("ownership", "grant", "revocation"):
+        for row in parsed.typed_rows.get(kind, []):
+            if row.get("signed") is not True:
+                errors.append(f"{kind} requires explicit signed=true metadata")
+            if row.get("signature_valid") is not True:
+                errors.append(f"{kind} requires explicit valid synthetic signature metadata")
+            if kind == "ownership" and row.get("approval_status") != "approved":
+                errors.append("ownership requires explicit business approval")
+            if kind == "grant" and row.get("approved") is not True:
+                errors.append("grant requires explicit business approval")
+            if kind == "revocation" and row.get("revoked") is not True:
+                errors.append("revocation requires explicit revoked=true")
     return errors
 
 
@@ -89,7 +107,7 @@ def validate_source_file(entry: dict[str, Any], repo_root: Path) -> ValidationRe
     errors = validate_manifest_entry(entry, repo_root)
     if errors:
         return ValidationResult(False, errors, [], None)
-    path = repo_root / entry["path"]
+    path = (repo_root / entry["path"]).resolve()
     data = read_bytes(path)
     try:
         parsed = parse_source_file(path, entry)
