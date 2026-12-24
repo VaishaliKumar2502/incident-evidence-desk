@@ -406,3 +406,39 @@ def test_atomic_publish_visibility_two_connections(clean_db):
         assert "REG-CHECKOUT@v2" in members
         assert "REG-CHECKOUT@v1" not in members
         assert "REG-CHECKOUT@v99-overlap" not in members
+
+
+def test_base_bundle_publish_registry_ownership_timeline(clean_db, monkeypatch, capsys):
+    import argparse
+
+    import scripts.phase2_ingest as cli
+
+    monkeypatch.setenv("INCIDENT_DESK_DATABASE_URL", clean_db)
+    assert cli.cmd_publish(argparse.Namespace(source_path=None, bundle="base", scenario="canonical_base", note=None)) == 0
+    published = json.loads(capsys.readouterr().out)
+    assert published["status"] == "published"
+
+    with connect(clean_db) as conn:
+        assert repo.count_rows(conn, "source_versions") == 15
+        cur = repo.current_published_revision(conn)
+        assert cur is not None
+        members = {f"{m['source_id']}@{m['version_id']}" for m in repo.revision_members(conn, int(cur["revision_id"]))}
+        assert len(members) == 15
+        assert "REG-CHECKOUT@v1" in members
+        assert "REG-CHECKOUT@v2" in members
+
+        expected = [
+            ("2026-03-01T02:14:00Z", [("Team Blue", "REG-CHECKOUT@v1#owner_row")]),
+            ("2026-03-01T03:02:00Z", [("Team Green", "REG-CHECKOUT@v2#owner_row")]),
+            ("2026-03-01T03:10:00Z", [("Team Green", "REG-CHECKOUT@v2#owner_row")]),
+        ]
+        for known_at, want in expected:
+            rows = repo.visible_ownership_as_known(
+                conn,
+                revision_id=int(cur["revision_id"]),
+                as_known_at_utc=known_at,
+                service_id="checkout",
+                event_time_utc=known_at,
+            )
+            got = [(r["owner_team"], f"{r['source_id']}@{r['version_id']}#{r['span_id']}") for r in rows]
+            assert got == want, f"at {known_at}: expected {want}, got {got}"

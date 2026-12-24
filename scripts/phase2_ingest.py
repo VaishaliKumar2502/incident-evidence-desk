@@ -57,11 +57,12 @@ def cmd_publish(args):
             imported.append({"source_path": source_path, **r})
             sv = repo.get_source_version(conn, r["source_id"], r["version_id"])
             if sv and sv["status"] == "accepted":
-                # replace existing same source_id in this draft
-                existing_members = repo.revision_members(conn, rev)
-                for m in existing_members:
-                    if m["source_id"] == sv["source_id"]:
-                        conn.execute("DELETE FROM corpus_revision_members WHERE revision_id=%s AND source_version_id=%s", (rev, int(m["id"])))
+                if args.source_path:
+                    # A single-source republish replaces the prior version of that physical source ID.
+                    existing_members = repo.revision_members(conn, rev)
+                    for m in existing_members:
+                        if m["source_id"] == sv["source_id"]:
+                            conn.execute("DELETE FROM corpus_revision_members WHERE revision_id=%s AND source_version_id=%s", (rev, int(m["id"])))
                 entry = manifest_entry_for_path(manifest, source_path)
                 repo.add_revision_member(
                     conn, rev, int(sv["id"]),
