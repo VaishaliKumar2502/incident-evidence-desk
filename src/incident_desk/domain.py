@@ -102,6 +102,7 @@ class AskRequest:
     time_view: Optional[str] = None
     demo_persona: str = "on_call_engineer"
     action: Optional[str] = None
+    as_known_at_utc: Optional[str] = None
 
     def normalized_time_view(self) -> TimeView:
         if self.time_view == TimeView.AS_KNOWN_AT_T.value:

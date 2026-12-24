@@ -2,23 +2,31 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from time import perf_counter
 from typing import Any, Optional
 
+import psycopg
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from .access import normalize_persona
+from .db.ask import RevisionUnavailableError, db_access_decision, handle_db_request as handle_db_ask
+from .db.postgres import connect as db_connect
 from .domain import AskRequest, Outcome, parse_utc
 from .router import handle_request
 from .telemetry import new_request_id, telemetry
 
-app = FastAPI(title="Incident Evidence Desk (Phase 1 slice)", version="0.1.0")
+app = FastAPI(title="Incident Evidence Desk", version="0.2.0")
 
 # Internal controlled dependency seams for failure/quota injection (tests only; not public parameters).
 _source_lookup = None
 _inference_seam = None
+
+
+def _db_url() -> str | None:
+    return os.environ.get("INCIDENT_DESK_DATABASE_URL") or None
 
 
 class QuotaExhaustedError(RuntimeError):
@@ -59,6 +67,7 @@ class AskBody(BaseModel):
     action_time: Optional[str] = Field(default=None, max_length=64)
     action: Optional[str] = Field(default=None, max_length=64)
     proposed_action: Optional[str] = Field(default=None, max_length=64)
+    as_known_at_utc: Optional[str] = Field(default=None, max_length=64)
     time_view: Optional[str] = Field(default=None, max_length=64)
     demo_persona: Optional[str] = Field(default=None, max_length=64)
     viewer: Optional[str] = Field(default=None, max_length=64)  # simulated alias
@@ -97,7 +106,7 @@ def ask(body: AskBody) -> JSONResponse:
     demo_persona = body.demo_persona or body.viewer or "on_call_engineer"
     action = body.action or body.proposed_action
 
-    for name, val in [("event_time", event_time), ("action_time", body.action_time)]:
+    for name, val in [("event_time", event_time), ("action_time", body.action_time), ("as_known_at_utc", body.as_known_at_utc)]:
         if val is not None:
             try:
                 parse_utc(val)
@@ -121,6 +130,7 @@ def ask(body: AskBody) -> JSONResponse:
         time_view=body.time_view,
         demo_persona=demo_persona,
         action=action,
+        as_known_at_utc=body.as_known_at_utc,
     )
     if _inference_seam is not None:
         try:
@@ -143,20 +153,25 @@ def ask(body: AskBody) -> JSONResponse:
                 "request_id": request_id, "diagnostics": {"request_id": request_id, "stages": trace}
             })
 
+    db_url = _db_url()
     try:
-        resp = handle_request(req, trace=trace, source_lookup=_source_lookup)
-    except LookupError:
+        if db_url:
+            with db_connect(db_url) as conn:
+                resp = handle_db_ask(req, conn=conn, trace=trace)
+        else:
+            resp = handle_request(req, trace=trace, source_lookup=_source_lookup)
+    except (LookupError, RevisionUnavailableError, psycopg.Error):
         duration_ms = int((perf_counter() - started) * 1000)
         _log_event(request_id, "UNAVAILABLE", 503, duration_ms, trace, demo_persona)
         telemetry.record({
             "request_id": request_id, "outcome": "UNAVAILABLE", "http_status": 503,
             "persona": demo_persona,
             "duration_ms": duration_ms, "question_kind": ["dependency"], "error_category": "dependency",
-            "stages": trace + [{"stage":"build","status":"error","duration_ms":0,"detail":{"error":"unavailable"}}],
+            "stages": trace + [{"stage": "fetch" if db_url else "build", "status": "error", "duration_ms": 0, "detail": {"error": "unavailable"}}],
         })
         return JSONResponse(status_code=503, content={
             "outcome": "UNAVAILABLE", "complete": False, "claims": [],
-            "unresolved": [{"task": "dependency", "status": "UNAVAILABLE", "reason": "required dependency unavailable"}],
+            "unresolved": [{"task": "dependency", "status": "UNAVAILABLE", "reason": "required evidence source unavailable"}],
             "basis": {"error": "unavailable"}, "safe_next_step": "Retry when required evidence sources are available; do not fabricate an answer.",
             "request_id": request_id, "diagnostics": {"request_id": request_id, "stages": trace}
         })
@@ -166,12 +181,13 @@ def ask(body: AskBody) -> JSONResponse:
     payload = resp.to_dict()
     # Resolve exact permitted span text for each citation from the same resolved record set used by the answer.
     from .access import access_decision
+    access_fn = db_access_decision if db_url else access_decision
     answer_records = resp.resolved_records if resp.resolved_records is not None else []
     index = {(r.source_id, r.version_id): r for r in answer_records}
     for c in payload["claims"]:
         for cit in c.get("citations", []):
             rec = index.get((cit["source_id"], cit["version_id"]))
-            if rec and rec.spans.get(cit["span_id"]) and access_decision(demo_persona, rec).can_read:
+            if rec and rec.spans.get(cit["span_id"]) and access_fn(demo_persona, rec).can_read:
                 cit["span_text"] = rec.spans[cit["span_id"]].text
                 cit["locator"] = rec.spans[cit["span_id"]].locator
     payload["request_id"] = request_id
