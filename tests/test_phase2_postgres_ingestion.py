@@ -86,8 +86,15 @@ def clean_db(pg_url):
     return _fresh_db(pg_url)
 
 
+def _connection_dsn(conn):
+    params = conn.info.get_parameters()
+    if conn.info.password:
+        params["password"] = conn.info.password
+    return make_conninfo(**params)
+
+
 def _import(conn, path, **kw):
-    return import_source(conn, ROOT, path, db_url=conn.info.dsn, **kw)
+    return import_source(conn, ROOT, path, db_url=_connection_dsn(conn), **kw)
 
 
 def test_manifest_and_eval_checks():
