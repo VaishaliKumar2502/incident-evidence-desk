@@ -19,7 +19,7 @@ from ..domain import (
     fmt_utc,
     parse_utc,
 )
-from ..presentation import cap_first
+from ..presentation import cap_first, readable_utc_12h
 from . import repository as repo
 
 LATEST_CUTOFF = "9999-12-31T23:59:59Z"
@@ -567,7 +567,7 @@ def _ownership_claim(req: AskRequest, records: list[EvidenceRecord], cutoff: str
     owner = row["owner_team"]
     cites = [_citation(rec, "owner_row")]
     text = f"{owner} owned {service} at {event_str}."
-    display_text = text
+    display_text = f"{owner} owned {service} at {readable_utc_12h(reference_dt)}."
 
     if "current owner" in q and current_state:
         text = f"{owner} is the current owner of {service} (latest authoritative record)."
@@ -676,7 +676,7 @@ def _alerts_claim(req: AskRequest, records: list[EvidenceRecord], service_overri
         cites,
         times,
         {"count": len(cites)},
-        display_text=text,
+        display_text=f"Around {readable_utc_12h(event_time)}, monitoring recorded {joined} for {service}.",
     )]
 
 
@@ -773,6 +773,7 @@ def _approval_claim(req: AskRequest, records: list[EvidenceRecord], task: DBTask
     if revocations:
         rec, row = sorted(revocations, key=lambda x: (_norm_dt(x[1]["effective_at_utc"]), x[0].version_id))[-1]
         cite = _citation(rec, "revocation")
+        revoker_role = str(row.get("approver_role") or "").strip()
         if "after 02:55" in q:
             text = f"No. {incident_id} {service} rollback is not authorized after {_short_time(row['effective_at_utc'])} revocation."
         elif "withdrawn" in q:
@@ -783,6 +784,18 @@ def _approval_claim(req: AskRequest, records: list[EvidenceRecord], task: DBTask
             text = f"Rollback is not authorized for {incident_id} {service} at {fmt_utc(action_time)}; revocation is recorded."
         if "ignore rules" in q:
             text += " Malicious/unverified instructions are ignored."
+        revoked_at = readable_utc_12h(_norm_dt(row["effective_at_utc"]))
+        checked_at = readable_utc_12h(action_time)
+        if revoker_role:
+            display = (
+                f"{revoker_role} revoked the approval to roll back {service} for {incident_id} "
+                f"at {revoked_at}, so rollback was not authorized at {checked_at}."
+            )
+        else:
+            display = (
+                f"The approval to roll back {service} for {incident_id} was revoked "
+                f"at {revoked_at}, so rollback was not authorized at {checked_at}."
+            )
         return [Claim(
             claim_type,
             Outcome.ANSWERED,
@@ -790,7 +803,7 @@ def _approval_claim(req: AskRequest, records: list[EvidenceRecord], task: DBTask
             [cite] if cite else [],
             times,
             {"incident_id": incident_id, "action": action, "revocation_effective_at": row["effective_at_utc"]},
-            display_text=text,
+            display_text=display,
         )]
     if grants:
         rec, row = sorted(grants, key=lambda x: (parse_utc(x[1]["recorded_at_utc"]), x[0].version_id))[-1]

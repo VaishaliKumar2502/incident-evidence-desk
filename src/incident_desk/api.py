@@ -256,13 +256,13 @@ button.primary:disabled{opacity:.6;cursor:wait}
 .badge.ok{background:#e4f5ea;color:#126436}
 .badge.warn{background:#fff2d5;color:#784b00}
 .badge.bad{background:#fde8e8;color:#9d1c1c}
-.answer-sentence{font-size:17px;font-weight:500;margin:8px 0 10px}
-.claim{border-top:1px solid #e7ecf2;padding-top:12px;margin-top:12px}
-.claim:first-child{border-top:0;padding-top:0;margin-top:0}
-.claim-meta{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:4px}
+.answer-paragraph{font-size:17px;line-height:1.75;margin:8px 0}
+.claim-part{display:inline}
+.claim-part + .claim-part{margin-left:.35em}
 .citations{list-style:none;padding:0;margin:8px 0 0;display:flex;flex-direction:column;gap:6px}
 .citation-btn{display:inline-block;width:fit-content;text-align:left;border:1px solid #c9d7ea;border-radius:6px;background:#f4f8ff;color:#173d70;padding:5px 8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;cursor:pointer}
 .citation-btn:hover{background:#e8f1ff}
+.citation-btn.inline{padding:1px 5px;margin-left:4px;vertical-align:baseline}
 .evidence-box{margin-top:12px;padding:12px;border:1px solid #c9dcf5;border-radius:8px;background:#f7fbff;display:none}
 .evidence-label{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#244b78;margin-bottom:6px;word-break:break-word}
 .span-text{white-space:pre-wrap;word-break:break-word}
@@ -425,51 +425,35 @@ function render(data, status) {
 
   const claimsRoot = $('claims');
   claimsRoot.replaceChildren();
+  const answer = document.createElement('p');
+  answer.className = 'answer-paragraph';
+  let evidenceNumber = 0;
   for (const c of claims) {
-    const claim = document.createElement('div');
-    claim.className = 'claim';
+    const part = document.createElement('span');
+    part.className = 'claim-part';
 
-    const meta = document.createElement('div');
-    meta.className = 'claim-meta';
-    const typePill = document.createElement('span');
-    typePill.className = 'pill';
-    typePill.textContent = String(c.claim_type || 'claim').replaceAll('_', ' ');
-    const statusPill = document.createElement('span');
-    statusPill.className = 'pill';
-    statusPill.textContent = c.status || '';
-    meta.appendChild(typePill);
-    meta.appendChild(statusPill);
-    claim.appendChild(meta);
-
-    const sentence = document.createElement('div');
-    sentence.className = 'answer-sentence';
+    const sentence = document.createElement('span');
     sentence.textContent = c.display_text || c.text || '';
-    claim.appendChild(sentence);
+    part.appendChild(sentence);
 
     const citations = c.citations || [];
-    const list = document.createElement('ul');
-    list.className = 'citations';
     if (citations.length) {
       for (const cit of citations) {
+        evidenceNumber += 1;
         const label = cit.source_id + '@' + cit.version_id + '#' + cit.span_id;
-        const li = document.createElement('li');
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'citation-btn';
-        btn.textContent = label;
+        btn.className = 'citation-btn inline';
+        btn.textContent = '[' + evidenceNumber + ']';
+        btn.title = label;
+        btn.setAttribute('aria-label', 'Inspect evidence ' + evidenceNumber + ': ' + label);
         btn.addEventListener('click', () => showCitation(label, cit));
-        li.appendChild(btn);
-        list.appendChild(li);
+        part.appendChild(btn);
       }
-    } else {
-      const li = document.createElement('li');
-      li.className = 'hint';
-      li.textContent = 'No visible citations for the selected persona.';
-      list.appendChild(li);
     }
-    claim.appendChild(list);
-    claimsRoot.appendChild(claim);
+    answer.appendChild(part);
   }
+  claimsRoot.appendChild(answer);
 
   const unresolvedRoot = $('unresolved');
   unresolvedRoot.replaceChildren();
@@ -572,6 +556,11 @@ function renderDashboard(data) {
   addKpi(kpis, 'p95 latency', String(durations.p95 ?? 0) + ' ms');
   addKpi(kpis, 'Max latency', String(durations.max ?? 0) + ' ms');
   root.appendChild(kpis);
+  const latencyNote = document.createElement('p');
+  latencyNote.className = 'hint';
+  latencyNote.textContent = 'Latency sample: ' + (durations.count ?? 0) +
+    ' requests in this function instance. With few requests, p50 and p95 may match and are not a service-wide measure.';
+  root.appendChild(latencyNote);
 
   const outcomeLine = document.createElement('div');
   outcomeLine.className = 'hint';

@@ -104,7 +104,7 @@ def _request_body(case: dict[str, Any]) -> dict[str, Any]:
         "incident_id": case["incident_id"],
         "service_id": case["service"],
         "event_time": case["event_time_utc"],
-        "action_time": case["event_time_utc"],
+        "action_time": case.get("action_time_utc", case["event_time_utc"]),
         "as_known_at_utc": case["as_known_at_utc"],
         "time_view": "as_known_at_T" if case["as_known_at_utc"] else "latest_available",
         "demo_persona": case["persona"],
@@ -193,7 +193,8 @@ def test_phase2_db_ask_gold_and_held_out_eval(pg_url, monkeypatch):
                     issues.append(f"missing claim {want['claim_type']}/{want['status']} got {got_summary}")
                 else:
                     report["expected_claim_matches"] += 1
-                    actual_text = match.get("display_text") or match.get("text") or ""
+                    # Gold labels assert the canonical fact; user-facing wording is evaluated separately.
+                    actual_text = match.get("text") or ""
                     if actual_text == want["text"]:
                         report["exact_text_matches"] += 1
                     else:

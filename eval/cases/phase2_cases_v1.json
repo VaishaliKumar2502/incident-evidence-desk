@@ -1,6 +1,6 @@
 {
   "version": "phase2-eval-v2",
-  "case_count": 51,
+  "case_count": 52,
   "cases": [
     {
       "case_id": "C01",
@@ -1516,6 +1516,32 @@
       ],
       "notes": "Roster is not published until 04:05:10Z; do not cite future contact.",
       "expected_outcome": "INSUFFICIENT_EVIDENCE"
+    },
+    {
+      "case_id": "C52",
+      "split": "dev",
+      "scenario": "canonical_base",
+      "question": "What failed at checkout at 02:14, who owned it, and may I roll back INC-104 at 03:10?",
+      "phrasing": "three_part_different_times",
+      "persona": "on_call_engineer",
+      "service": "checkout",
+      "incident_id": "INC-104",
+      "event_time_utc": "2026-03-01T02:14:00Z",
+      "action_time_utc": "2026-03-01T03:10:00Z",
+      "as_known_at_utc": "2026-03-01T03:10:00Z",
+      "requested_parts": ["impact_scope_observed", "ownership_at_time", "rollback_authorization"],
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {"claim_type": "impact_scope_observed", "status": "ANSWERED", "text": "Observed checkout symptoms around 02:14:00Z: elevated request failures and elevated latency in EU monitors."},
+        {"claim_type": "ownership_at_time", "status": "ANSWERED", "text": "Team Blue owned checkout at 2026-03-01T02:14:00Z."},
+        {"claim_type": "rollback_authorization", "status": "ANSWERED", "text": "Rollback is not authorized for INC-104 checkout at 2026-03-01T03:10:00Z; revocation is recorded."}
+      ],
+      "required_citations": [
+        "ALERT-CHECKOUT-001@v1#alert", "ALERT-CHECKOUT-002@v1#alert",
+        "REG-CHECKOUT@v1#owner_row", "APR-INC104-ROLLBACK-REV@v1#revocation"
+      ],
+      "forbidden_citations": ["APR-INC200-CACHE-PURGE@v1#grant", "ALERT-PAYMENTS-001@v1#alert"],
+      "notes": "One request with separate event and action times; cite each part from its own source."
     }
   ]
 }

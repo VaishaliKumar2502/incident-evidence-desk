@@ -1,6 +1,6 @@
 {
   "version": "phase2-eval-v2",
-  "label_count": 51,
+  "label_count": 52,
   "labels": [
     {
       "case_id": "C01",
@@ -929,6 +929,22 @@
       "forbidden_citations": [
         "ROSTER-CHECKOUT@v3#contact_row"
       ],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C52",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {"claim_type": "impact_scope_observed", "status": "ANSWERED", "text": "Observed checkout symptoms around 02:14:00Z: elevated request failures and elevated latency in EU monitors."},
+        {"claim_type": "ownership_at_time", "status": "ANSWERED", "text": "Team Blue owned checkout at 2026-03-01T02:14:00Z."},
+        {"claim_type": "rollback_authorization", "status": "ANSWERED", "text": "Rollback is not authorized for INC-104 checkout at 2026-03-01T03:10:00Z; revocation is recorded."}
+      ],
+      "required_citations": [
+        "ALERT-CHECKOUT-001@v1#alert", "ALERT-CHECKOUT-002@v1#alert",
+        "REG-CHECKOUT@v1#owner_row", "APR-INC104-ROLLBACK-REV@v1#revocation"
+      ],
+      "forbidden_citations": ["APR-INC200-CACHE-PURGE@v1#grant", "ALERT-PAYMENTS-001@v1#alert"],
       "reviewed": false,
       "review_notes": ""
     }

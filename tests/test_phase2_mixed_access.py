@@ -3,8 +3,14 @@ from datetime import datetime, timezone
 from fastapi.testclient import TestClient
 
 from incident_desk.api import app
-from incident_desk.db.ask import _access_gate, _current_contact_claim
+from incident_desk.db.ask import DBTask, _access_gate, _approval_claim, _current_contact_claim
 from incident_desk.domain import AskRequest, EvidenceRecord, Outcome, Span
+from incident_desk.presentation import readable_utc_12h
+
+
+def test_readable_incident_clock_distinguishes_midnight_and_noon() -> None:
+    assert readable_utc_12h(datetime(2026, 3, 1, 0, 14, tzinfo=timezone.utc)).startswith("12:14 a.m. UTC")
+    assert readable_utc_12h(datetime(2026, 3, 1, 12, 14, tzinfo=timezone.utc)).startswith("12:14 p.m. UTC")
 
 
 def _source(source_id: str, rule: str) -> EvidenceRecord:
@@ -44,6 +50,34 @@ def test_no_discover_does_not_reveal_even_a_mixed_authority_set() -> None:
     assert gate.citations == []
     assert "REG-" not in gate.text
     assert "REG-" not in str(gate.basis)
+
+
+def test_revocation_display_names_only_the_cited_recorded_role() -> None:
+    record = EvidenceRecord(
+        source_id="APR-INC104-ROLLBACK-REV", version_id="v1", source_kind="approval_revocation",
+        service_id="checkout", recorded_at=datetime(2026, 3, 1, 2, 55, tzinfo=timezone.utc),
+        spans={"revocation": Span(
+            "revocation", "INC-104 checkout rollback approval revoked by Incident Commander at 02:55 UTC",
+            "json:$.text",
+        )},
+        metadata={"effective_access_rule": "internal_on_call", "rows": [{
+            "incident_id": "INC-104", "action": "rollback", "signed": True,
+            "signature_valid": True, "revoked": True, "approver_role": "Incident Commander",
+            "effective_at_utc": "2026-03-01T02:55:00Z",
+        }]},
+    )
+    req = AskRequest(
+        question="May I roll back checkout for INC-104 at 03:10?", incident_id="INC-104",
+        service_id="checkout", action_time="2026-03-01T03:10:00Z", demo_persona="on_call_engineer",
+    )
+    claim = _approval_claim(req, [record], DBTask("approval"))[0]
+    assert claim.status == Outcome.ANSWERED
+    assert claim.display_text == (
+        "Incident Commander revoked the approval to roll back checkout for INC-104 "
+        "at 2:55 a.m. UTC on 1 March 2026, so rollback was not authorized "
+        "at 3:10 a.m. UTC on 1 March 2026."
+    )
+    assert [c.label() for c in claim.citations] == ["APR-INC104-ROLLBACK-REV@v1#revocation"]
 
 
 def test_hosted_mode_never_silently_uses_phase1_fixtures(monkeypatch) -> None:

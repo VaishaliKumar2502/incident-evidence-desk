@@ -72,7 +72,9 @@ def test_ui_uses_answer_sentence_and_honest_dashboard_empty_state():
     page = client.get("/").text
     assert "c.display_text || c.text" in page
     assert "No requests recorded for this persona since process start." in page
-    assert "No visible citations for the selected persona." in page
+    assert "answer.className = 'answer-paragraph'" in page
+    assert "part.appendChild(btn)" in page
+    assert "btn.addEventListener('click', () => showCitation(label, cit))" in page
     assert "addEventListener('change'" in page
     assert "resetAnswer(" in page
     assert "clearCitation(" in page
