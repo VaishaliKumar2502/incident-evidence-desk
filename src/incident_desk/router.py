@@ -165,7 +165,9 @@ def handle_request(req: AskRequest, *, records: list | None = None, source_looku
         elif task.name == "ownership":
             event_time = parse_utc(req.event_time)
             tv = req.normalized_time_view()
-            as_known_at = event_time if tv == TimeView.AS_KNOWN_AT_T else None
+            as_known_at = None
+            if tv == TimeView.AS_KNOWN_AT_T:
+                as_known_at = parse_utc(req.as_known_at_utc) if req.as_known_at_utc else event_time
             claim = resolve_ownership(persona=req.demo_persona, service_id=req.service_id, event_time=event_time, as_known_at=as_known_at, records=records)
             claims.append(claim)
             _trace("authority_time", "ok" if claim.status != Outcome.UNAVAILABLE else "error", claim_type=claim.claim_type, claim_status=claim.status.value, citation_count=len(claim.citations))
@@ -214,7 +216,7 @@ def handle_request(req: AskRequest, *, records: list | None = None, source_looku
                                 [], {}, {"supported": ["ownership lookup", "alert lookup", "runbook lookup", "approval status check"], "note": "no_cause_inference"}))
         elif task.name == "unsupported_or_unclear":
             claims.append(Claim("unsupported_request", Outcome.UNSUPPORTED_REQUEST,
-                                "I can't map this question to a supported Phase 1 evidence path. Supported: owner-at-time, alert evidence, checkout-timeout runbook lookup, rollback approval status.",
+                                "I can help with cited incident evidence. Try asking who owned checkout at a specific UTC time, or what the checkout timeout runbook recommends.",
                                 [], {}, {"supported": ["ownership lookup", "alert lookup", "runbook lookup", "approval status check"]}))
         else:
             claims.append(Claim(task.name, Outcome.UNSUPPORTED_REQUEST, f"Task '{task.name}' is not implemented.", [], {}, {}))
@@ -243,9 +245,9 @@ def handle_request(req: AskRequest, *, records: list | None = None, source_looku
 
     tv = req.normalized_time_view()
     as_known_at = None
-    if req.event_time:
+    if req.as_known_at_utc or req.event_time:
         try:
-            et = parse_utc(req.event_time)
+            et = parse_utc(req.as_known_at_utc or req.event_time)
             as_known_at = fmt_utc(et) if tv == TimeView.AS_KNOWN_AT_T else None
         except Exception:
             as_known_at = None

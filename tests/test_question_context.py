@@ -36,3 +36,35 @@ def test_reference_carries_service_but_not_prior_action_time():
 def test_invalid_or_conflicting_dates_do_not_invent_time():
     assert "event_time" not in infer_context("Who owned checkout at 3:10 UTC on 1 March 2026 or 2 March 2026?")
     assert "event_time" not in infer_context("Who owned checkout at 25:10 UTC on 1 March 2026?")
+
+
+def test_as_known_time_is_separate_from_event_time():
+    found = infer_context(
+        "Who owned checkout at 2:14 a.m. UTC on 1 March 2026 as known at 3:00 a.m. UTC on 1 March 2026?"
+    )
+    assert found["event_time"] == "2026-03-01T02:14:00Z"
+    assert found["as_known_at_utc"] == "2026-03-01T03:00:00Z"
+    assert "action_time" not in found
+    assert "event_time" not in infer_context(
+        "Who owned checkout as known at 3:00 a.m. UTC on 1 March 2026?"
+    )
+
+
+def test_clarification_resolves_original_ambiguous_service_or_incident():
+    service = infer_context(
+        "Who owned checkout or payments at 2:14 a.m. UTC on 1 March 2026?",
+        pending_question="Who owned checkout or payments at 2:14 a.m. UTC on 1 March 2026?",
+        pending_missing="service_id",
+    )
+    # Without a one-service reply the question remains ambiguous.
+    assert "service_id" not in service
+    answered = infer_context(
+        "checkout", pending_question="Who owned checkout or payments at 2:14 a.m. UTC on 1 March 2026?",
+        pending_missing="service_id",
+    )
+    assert answered["service_id"] == "checkout"
+    incident = infer_context(
+        "INC-104", pending_question="Can I roll back checkout for INC-104 or INC-200 at 3:10 a.m. UTC on 1 March 2026?",
+        pending_missing="incident_id",
+    )
+    assert incident["incident_id"] == "INC-104"

@@ -66,10 +66,18 @@ def infer_context(question: str, prior: dict[str, str] | None = None, *,
         context["service_id"] = next(iter(services))
     elif len(services) > 1:
         context.pop("service_id", None)
+    if pending_missing == "service_id" and pending_question:
+        reply_services = {name for name in SERVICES if re.search(r"\b" + name + r"\b", question, re.I)}
+        if len(reply_services) == 1:
+            context["service_id"] = next(iter(reply_services))
     if len(incidents) == 1:
         context["incident_id"] = next(iter(incidents))
     elif len(incidents) > 1:
         context.pop("incident_id", None)
+    if pending_missing == "incident_id" and pending_question:
+        reply_incidents = {m.group().upper() for m in INCIDENT.finditer(question)}
+        if len(reply_incidents) == 1:
+            context["incident_id"] = next(iter(reply_incidents))
 
     times = _times(active)
     followup_times = _times(question) if pending_question else []
@@ -87,6 +95,11 @@ def infer_context(question: str, prior: dict[str, str] | None = None, *,
         context["event_time"] = times[0]
     if pending_missing in {"event_time", "action_time"} and len(followup_times) == 1:
         context[pending_missing] = followup_times[0]
-    if "as known at" in active.lower() and len(times) == 1:
-        context["as_known_at_utc"] = times[0]
+    if "as known at" in active.lower() and len(times) == 2 and event and not approval:
+        context["event_time"] = times[0]
+        context["as_known_at_utc"] = times[1]
+    elif "as known at" in active.lower() and len(times) == 1:
+        # One instant may be the knowledge cutoff or the incident time; ask which.
+        context.pop("event_time", None)
+        context.pop("action_time", None)
     return context

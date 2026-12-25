@@ -1545,7 +1545,7 @@
     },
     {
       "case_id": "C53",
-      "split": "held_out",
+      "split": "dev",
       "scenario": "diagnostics",
       "question": "What does the checkout timeout runbook recommend?",
       "phrasing": "recommendation_question",

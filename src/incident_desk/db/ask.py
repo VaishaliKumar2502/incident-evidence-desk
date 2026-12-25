@@ -465,7 +465,7 @@ def _needs_db_clarification(req: AskRequest, task: DBTask) -> Claim | None:
         if not req.event_time:
             if task.name == "ownership" and ("current owner" in q or "who owns" in q):
                 return None
-            return Claim(task.name, Outcome.CLARIFICATION_NEEDED, "What event time should I use?", [], {}, {"missing": "event_time"})
+            return Claim(task.name, Outcome.CLARIFICATION_NEEDED, "What was the incident date and event time in UTC?", [], {}, {"missing": "event_time"})
         try:
             parse_utc(req.event_time)
         except Exception as e:
@@ -474,7 +474,7 @@ def _needs_db_clarification(req: AskRequest, task: DBTask) -> Claim | None:
         if not req.incident_id:
             return Claim("approval_status", Outcome.CLARIFICATION_NEEDED, "Which incident ID should I check approval for?", [], {}, {"missing": "incident_id"})
         if not (req.action_time or req.event_time):
-            return Claim("approval_status", Outcome.CLARIFICATION_NEEDED, "What action time should I use for the approval check?", [], {}, {"missing": "action_time"})
+            return Claim("approval_status", Outcome.CLARIFICATION_NEEDED, "What date and action time in UTC should I check for approval?", [], {}, {"missing": "action_time"})
         for value in (req.action_time, req.event_time):
             if value:
                 try:
@@ -1020,7 +1020,7 @@ def _simple_claim(task: DBTask, req: AskRequest) -> list[Claim]:
     if task.name == "unsupported_why":
         text = "Root-cause/why questions are not supported as causal assertions. I can provide cited ownership, alert, runbook, dependency, or approval evidence."
         return [Claim("root_cause", Outcome.UNSUPPORTED_REQUEST, text, [], {}, {"note": "no_cause_inference"}, display_text=text)]
-    text = "I can't map this question to a supported evidence path. Supported: owner-at-time, observed alerts, runbook guidance, dependencies, current contact, and approval status."
+    text = "I can help with cited incident evidence. Try asking who owned checkout at a specific UTC time, or what the checkout timeout runbook recommends."
     return [Claim("unsupported_request", Outcome.UNSUPPORTED_REQUEST, text, [], {}, {}, display_text=text)]
 
 

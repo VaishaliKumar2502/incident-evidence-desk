@@ -139,7 +139,7 @@ def ask(body: AskBody) -> JSONResponse:
         service_id=service_id,
         event_time=event_time,
         action_time=action_time,
-        time_view=body.time_view,
+        time_view=body.time_view or ("as_known_at_T" if as_known_at_utc else None),
         demo_persona=demo_persona,
         action=action,
         as_known_at_utc=as_known_at_utc,
@@ -245,13 +245,27 @@ DEMO_HTML = r"""<!doctype html>
 :root{--ink:#18212f;--muted:#5b6b80;--line:#d9e0e8;--bg:#f4f6f8;--card:#fff;--accent:#1f5eff}
 *{box-sizing:border-box}
 body{font-family:system-ui,-apple-system,Segoe UI,Arial,sans-serif;margin:0;background:var(--bg);color:var(--ink);line-height:1.45}
-.wrap{max-width:1120px;margin:0 auto;padding:24px}
+.wrap{max-width:1120px;margin:0 auto;padding:20px;min-height:100dvh;display:flex;flex-direction:column}
 header{margin-bottom:18px}
 h1{font-size:26px;margin:0 0 4px}
 .subtitle{margin:0;color:var(--muted);font-size:14px;max-width:860px}
-.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:16px;align-items:start}
+.grid{display:block;flex:1;min-height:0}
+.chat-card{height:clamp(530px,calc(100dvh - 155px),1000px);display:flex;flex-direction:column;min-height:0;padding:0;overflow:hidden}
+.chat-heading{padding:14px 18px;border-bottom:1px solid var(--line)}
+.chat-body{flex:1;min-height:0;overflow-y:auto;padding:14px 18px;overscroll-behavior:contain}
+.composer{border-top:1px solid var(--line);padding:12px 18px;background:#fff}
+.composer textarea{min-height:56px;max-height:160px}
+.composer-row{display:flex;align-items:end;gap:12px;flex-wrap:wrap}
+.persona-control{min-width:180px;max-width:240px;flex:1}
+.persona-control label{margin:0 0 4px}
+.composer-actions{margin-left:auto}
+.secondary{margin-top:12px}
+.evidence-dialog{width:min(680px,calc(100% - 24px));max-height:min(85dvh,800px);border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:0 20px 70px #14233b55}
+.evidence-dialog::backdrop{background:#14233b99}
+.evidence-dialog-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.evidence-dialog .evidence-box{display:block;overflow:auto;max-height:65dvh}
 .stack{display:flex;flex-direction:column;gap:16px}
-@media(max-width:850px){.grid{grid-template-columns:1fr}}
+@media(max-width:600px){.wrap{padding:8px}.chat-card{height:calc(100dvh - 115px);min-height:400px}.chat-heading,.chat-body,.composer{padding:10px}.chat-message{max-width:100%!important}.persona-control{max-width:none}.composer-actions{margin-left:0}.composer-actions button{min-height:42px}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;box-shadow:0 1px 2px rgba(20,35,55,.04)}
 h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:#4b5b70;margin:0 0 12px}
 label{display:block;font-size:12px;font-weight:600;color:#36465b;margin:10px 0 4px}
@@ -269,7 +283,7 @@ button.primary:disabled{opacity:.6;cursor:wait}
 .badge.warn{background:#fff2d5;color:#784b00}
 .badge.bad{background:#fde8e8;color:#9d1c1c}
 .answer-paragraph{font-size:17px;line-height:1.75;margin:8px 0}
-.chat-thread{display:flex;flex-direction:column;gap:12px;margin:16px 0;max-height:580px;overflow:auto}
+.chat-thread{display:flex;flex-direction:column;gap:12px;margin:16px 0}
 .chat-message{padding:12px 14px;border-radius:12px;line-height:1.6;word-break:break-word}
 .chat-message.user{align-self:flex-end;background:#e8f0ff;max-width:86%}
 .chat-message.assistant{align-self:flex-start;background:#f4f6f8;max-width:94%}
@@ -278,6 +292,7 @@ button.primary:disabled{opacity:.6;cursor:wait}
 .citations{list-style:none;padding:0;margin:8px 0 0;display:flex;flex-direction:column;gap:6px}
 .citation-btn{display:inline-block;width:fit-content;text-align:left;border:1px solid #c9d7ea;border-radius:6px;background:#f4f8ff;color:#173d70;padding:5px 8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;cursor:pointer}
 .citation-btn:hover{background:#e8f1ff}
+.citation-btn:focus-visible,button:focus-visible,textarea:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #1f5eff;outline-offset:2px}
 .citation-btn.inline{padding:1px 5px;margin-left:4px;vertical-align:baseline}
 .evidence-box{margin-top:12px;padding:12px;border:1px solid #c9dcf5;border-radius:8px;background:#f7fbff;display:none}
 .evidence-label{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#244b78;margin-bottom:6px;word-break:break-word}
@@ -303,31 +318,29 @@ pre{white-space:pre-wrap;word-break:break-word;background:#f6f8fa;padding:12px;b
   </header>
 
   <div class="grid">
-    <section class="card">
-      <h2>Ask</h2>
-      <div class="row" style="justify-content:space-between"><h2 style="margin:0">Conversation</h2><span id="outcome" class="badge neutral">Ready</span></div>
+    <section class="card chat-card" aria-label="Incident conversation">
+      <div class="chat-heading row" style="justify-content:space-between"><h2 style="margin:0">Conversation</h2><span id="outcome" class="badge neutral">Ready</span></div>
+      <div id="chatBody" class="chat-body" role="log" aria-label="Conversation" aria-live="polite">
       <div id="answerEmpty" class="empty-state">Ask a question to see a short answer with precise, permitted citations.</div>
-      <div id="claims" class="chat-thread" aria-live="polite"></div>
+      <div id="claims" class="chat-thread"></div>
       <div id="unresolved"></div><div id="errorBox" class="error" role="alert"></div>
-      <label for="question">Message</label>
-      <textarea id="question" placeholder="For example: Who owned checkout at 2:14 a.m. UTC on 1 March 2026?"></textarea>
-      <label for="demo_persona">View as (simulated; not a login)</label><select id="demo_persona"><option value="on_call_engineer">On-call engineer</option><option value="discover_only_engineer">Discover-only engineer</option><option value="public">Public</option><option value="security_reviewer">Security reviewer</option></select>
-      <div class="row"><button class="primary" id="askBtn" type="button">Send</button><button id="newBtn" type="button">New question</button></div>
-      <p class="hint">Include a UTC date and time when asking about historical ownership or approval. I will ask if essential context is missing.</p>
-      <details><summary>Recent questions on this browser</summary><div id="recentQuestions"></div><button id="clearHistory" type="button">Clear questions</button><p class="hint">Only nonrestricted questions are saved here; answers and restricted evidence are not. Reopened questions use current evidence and the selected view. Use fictional demo data only. This is browser history, not an authenticated company account.</p></details>
+      </div>
+      <div class="composer">
+        <label for="question">Message</label>
+        <textarea id="question" placeholder="For example: Who owned checkout at 2:14 a.m. UTC on 1 March 2026?"></textarea>
+        <div class="composer-row"><div class="persona-control"><label for="demo_persona">View as (simulated; not a login)</label><select id="demo_persona"><option value="on_call_engineer">On-call engineer</option><option value="discover_only_engineer">Discover-only engineer</option><option value="public">Public</option><option value="security_reviewer">Security reviewer</option></select></div>
+        <div class="row composer-actions"><button class="primary" id="askBtn" type="button">Send</button><button id="newBtn" type="button">New question</button></div></div>
+        <p class="hint">Enter sends; Shift+Enter adds a line. Historical questions need a UTC date and time.</p>
+      </div>
     </section>
-
-    <div class="stack">
-      <section class="card">
-        <h2>Evidence inspector</h2>
-        <p class="hint" id="evidenceHint">Select a citation in the answer to inspect the exact evidence your selected persona may see.</p>
-        <div id="evidenceEmpty" class="empty-state">No evidence selected.</div>
-        <div id="citation-detail" class="evidence-box"></div>
-      </section>
-    </div>
   </div>
-
-  <div class="grid" style="margin-top:16px">
+  <dialog id="evidenceDialog" class="evidence-dialog" aria-labelledby="evidenceTitle">
+    <div class="evidence-dialog-header"><h2 id="evidenceTitle">Exact evidence</h2><button id="closeEvidence" type="button">Close</button></div>
+    <p class="hint" id="evidenceHint">Evidence for the selected citation.</p><div id="evidenceEmpty" class="empty-state">No evidence selected.</div>
+    <div id="citation-detail" class="evidence-box"></div>
+  </dialog>
+  <details class="card secondary"><summary>Recent questions on this browser</summary><div id="recentQuestions"></div><button id="clearHistory" type="button">Clear questions</button><p class="hint">Only short nonrestricted questions are saved in this browser. Reopen to ask again using current evidence and the selected simulated view. No answers or evidence are saved. This is not an authenticated company history.</p></details>
+  <div class="grid secondary">
     <details class="card">
       <summary>How this answer was reached</summary>
       <p class="hint">Request ID: <code id="requestId">-</code></p>
@@ -351,9 +364,9 @@ function readableUtc(value) {
   if (!value) return 'unknown time';
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return value;
-  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const hh = d.getUTCHours() % 12 || 12;
   const mm = String(d.getUTCMinutes()).padStart(2, '0');
-  return d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear() + ', ' + hh + ':' + mm + ' UTC';
+  return hh + ':' + mm + (d.getUTCHours() < 12 ? ' a.m.' : ' p.m.') + ' UTC on ' + d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear();
 }
 
 function setBadge(text, cls) {
@@ -363,6 +376,8 @@ function setBadge(text, cls) {
 }
 
 function clearCitation(message) {
+  const dialog = $('evidenceDialog');
+  if (dialog.open) dialog.close();
   const box = $('citation-detail');
   box.replaceChildren();
   box.style.display = 'none';
@@ -388,6 +403,7 @@ function resetAnswer(message) {
 }
 
 function showCitation(label, cit) {
+  if (!cit.span_text) return;
   const box = $('citation-detail');
   box.replaceChildren();
   box.style.display = 'block';
@@ -408,7 +424,13 @@ function showCitation(label, cit) {
   }
   $('evidenceEmpty').style.display = 'none';
   $('evidenceHint').textContent = 'Showing the exact permitted evidence for the selected citation.';
+  $('evidenceDialog').showModal();
+  $('closeEvidence').focus();
 }
+$('closeEvidence').addEventListener('click', () => $('evidenceDialog').close());
+$('evidenceDialog').addEventListener('click', (event) => {
+  if (event.target === $('evidenceDialog')) $('evidenceDialog').close();
+});
 
 function outcomeClass(outcome, status) {
   if (outcome === 'ANSWERED') return 'ok';
@@ -426,12 +448,28 @@ const OUTCOME_LABELS = {
 let pending = null;
 let knownContext = {};
 const HISTORY_KEY = 'incident-desk-demo-questions-v1';
+// Allow only short, supported, synthetic questions. Never retain clarification replies or answers.
+function safeQuestion(q) {
+  if (typeof q !== 'string' || q.length > 180) return false;
+  // Store only fixed synthetic question shapes; arbitrary free text may contain confidential details.
+  const shapes = [
+    /^Who (?:owned|owns) (?:checkout|payments|orders|inventory|notifications|auth|catalog|shipping) at [a-z0-9 :.,-]+ UTC (?:on )?[0-9]{1,2} [A-Za-z]+ [0-9]{4}[?]$/i,
+    /^What does the (?:checkout|payments|orders|inventory|notifications|auth|catalog|shipping) timeout runbook recommend[?]$/i,
+    /^What alerts fired for (?:checkout|payments|orders|inventory|notifications|auth|catalog|shipping)[?]$/i
+  ];
+  return shapes.some(pattern => pattern.test(q));
+}
 function readQuestions() {
-  try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]').filter(x => typeof x === 'string').slice(-20); }
+  try {
+    const saved = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+    const safe = Array.isArray(saved) ? saved.filter(safeQuestion).slice(-20) : [];
+    if (JSON.stringify(safe) !== JSON.stringify(saved)) localStorage.setItem(HISTORY_KEY, JSON.stringify(safe));
+    return safe;
+  }
   catch (e) { return []; }
 }
 function saveQuestion(q) {
-  if (/restricted|security note/i.test(q)) return;
+  if (!safeQuestion(q)) return;
   try { localStorage.setItem(HISTORY_KEY, JSON.stringify([...readQuestions(), q].slice(-20))); }
   catch (e) { /* private mode may disable storage; the conversation still works */ }
   showRecentQuestions();
@@ -445,7 +483,7 @@ function showRecentQuestions() {
     button.textContent = question;
     button.style.display = 'block';
     button.style.margin = '6px 0';
-    button.addEventListener('click', () => { pending = null; knownContext = {}; $('question').value = question; $('question').focus(); });
+    button.addEventListener('click', () => { invalidateConversation(); resetAnswer(); $('question').value = question; $('question').focus(); });
     root.appendChild(button);
   }
 }
@@ -512,7 +550,7 @@ function render(data, status) {
   }
   assistant.appendChild(unresolvedRoot);
   claimsRoot.appendChild(assistant);
-  claimsRoot.scrollTop = claimsRoot.scrollHeight;
+  $('chatBody').scrollTop = $('chatBody').scrollHeight;
 
   $('diagnostics').textContent = JSON.stringify({
     request_id: data.request_id,
@@ -691,6 +729,10 @@ async function ask() {
   if (!message) { $('question').focus(); return; }
   const pendingAtSend = pending;
   const activeQuestion = pendingAtSend ? pendingAtSend.question : message;
+  const generationAtSend = generation;
+  const controller = new AbortController();
+  activeRequest = controller;
+  const personaAtSend = $('demo_persona').value;
   btn.disabled = true;
   btn.textContent = 'Checking evidence...';
   $('answerEmpty').style.display = 'none';
@@ -700,47 +742,62 @@ async function ask() {
   userMessage.className = 'chat-message user';
   userMessage.textContent = message;
   $('claims').appendChild(userMessage);
-  saveQuestion(message);
   $('question').value = '';
   const body = {
     question: message,
     conversation_context: knownContext,
     pending_question: pendingAtSend ? activeQuestion : null,
     pending_missing: pendingAtSend ? pendingAtSend.missing : null,
-    demo_persona: $('demo_persona').value || null
+    demo_persona: personaAtSend || null
   };
   try {
-    const r = await fetch('/ask', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const r = await fetch('/ask', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), signal: controller.signal});
     let data = null;
     try { data = await r.json(); } catch (e) { data = {error: 'invalid_response'}; }
-    if (body.demo_persona !== $('demo_persona').value) {
-      resetAnswer('Persona changed while the request was in flight. The previous answer and evidence were cleared.');
-      return;
-    }
+    if (generationAtSend !== generation || personaAtSend !== $('demo_persona').value) return;
     if (!r.ok) renderError(r.status, data);
     else {
       knownContext = data.conversation_context || knownContext;
       const missing = (data.unresolved || []).find(x => x.missing);
       pending = missing ? {question: activeQuestion, missing: missing.missing} : null;
+      if (!pendingAtSend && data.outcome !== 'ACCESS_REQUIRED' &&
+          !data.claims?.some(c => c.claim_type === 'restricted_note_summary')) saveQuestion(message);
       render(data, r.status);
     }
   } catch (e) {
-    if (body.demo_persona === $('demo_persona').value) {
+    if (generationAtSend === generation && personaAtSend === $('demo_persona').value && e.name !== 'AbortError') {
       renderError(0, {error: 'network_error', detail: 'Could not reach /ask. Check that the local server is running.'});
     }
   } finally {
-    btn.disabled = false;
-    btn.textContent = 'Send';
-    await loadMetrics();
+    if (generationAtSend === generation) {
+      activeRequest = null;
+      btn.disabled = false;
+      btn.textContent = 'Send';
+      await loadMetrics();
+    }
   }
 }
 
-$('askBtn').addEventListener('click', ask);
-$('newBtn').addEventListener('click', () => { pending = null; knownContext = {}; resetAnswer(); $('question').focus(); });
-$('clearHistory').addEventListener('click', () => { try { localStorage.removeItem(HISTORY_KEY); } catch (e) {} showRecentQuestions(); });
-$('demo_persona').addEventListener('change', () => {
+let generation = 0;
+let activeRequest = null;
+function invalidateConversation() {
+  generation++;
+  if (activeRequest) activeRequest.abort();
+  activeRequest = null;
+  $('askBtn').disabled = false;
+  $('askBtn').textContent = 'Send';
   pending = null;
   knownContext = {};
+  clearCitation();
+}
+$('askBtn').addEventListener('click', ask);
+$('question').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!$('askBtn').disabled) ask(); }
+});
+$('newBtn').addEventListener('click', () => { invalidateConversation(); resetAnswer(); $('question').focus(); });
+$('clearHistory').addEventListener('click', () => { try { localStorage.removeItem(HISTORY_KEY); } catch (e) {} showRecentQuestions(); });
+$('demo_persona').addEventListener('change', () => {
+  invalidateConversation();
   resetAnswer('Persona changed. The previous answer and evidence were cleared for the selected persona.');
   loadMetrics();
 });
