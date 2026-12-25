@@ -181,6 +181,10 @@ def test_phase2_db_ask_gold_and_held_out_eval(pg_url, monkeypatch):
                 report["outcome_match"] += 1
 
             got_claims = payload.get("claims", [])
+            if case["case_id"] in {"C19", "C21"} and outcome == "ANSWERED":
+                displayed = " ".join(c.get("display_text", "") for c in got_claims)
+                if "2:50 a.m. UTC on 1 March 2026" not in displayed:
+                    issues.append(f"grant display time is not readable UTC: {displayed!r}")
             expected_claims = label["expected_claims"]
             for want in expected_claims:
                 report["expected_claims"] += 1

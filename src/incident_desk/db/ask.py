@@ -817,6 +817,10 @@ def _approval_claim(req: AskRequest, records: list[EvidenceRecord], task: DBTask
             text = f"Yes. Incident commander approved {incident_id} {service} rollback at {_short_time(action_time)} (recorded grant)."
         else:
             text = f"Rollback was approved for {incident_id} {service} at {fmt_utc(action_time)} under recorded grant."
+        display = (
+            f"The recorded grant authorized rollback of {service} for {incident_id} "
+            f"at {readable_utc_12h(action_time)}."
+        )
         return [Claim(
             claim_type,
             Outcome.ANSWERED,
@@ -824,7 +828,7 @@ def _approval_claim(req: AskRequest, records: list[EvidenceRecord], task: DBTask
             [cite] if cite else [],
             times,
             {"incident_id": incident_id, "action": action, "grant_recorded_at": row["recorded_at_utc"]},
-            display_text=text,
+            display_text=display,
         )]
     text = f"No applicable incident-specific approval exists for {action} on {incident_id or 'the incident'} at {fmt_utc(action_time)}. Absence of accessible approval is not proof of denial; contact and verify with the incident commander."
     if "inc-200" in q:

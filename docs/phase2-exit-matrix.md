@@ -31,3 +31,19 @@ This is evidence for the **uncommitted workspace changes** based on `phase2-supa
 4. After Preview passes and with authorization, merge/deploy main. A **fresh public POST** must show `evidence_mode=published_postgres_revision`, `revision_id=2`, correct claims and exact allowed citations for the stranger-style tests. Privately verify the Vercel environment mode and Supabase reader grants (`can_select=true`, `can_write=false` on 12 tables) without exposing the URL/password.
 
 Do not mark the blocked or failing rows PASS based on earlier local results or a fresh `/health` alone.
+
+## Updated requirement-to-test-to-observed-result matrix (25 December, 09:40 UTC)
+
+This update supersedes earlier Preview-blocked observations for the new SHA. The local grant display fix is additional uncommitted work and has not been deployed.
+
+| Requirement | Test | Observed result | Gate |
+| --- | --- | --- | --- |
+| Published Preview revision and health | Vercel deployment metadata, authenticated GET `/health`, synthetic POST `/ask` | READY SHA `74a56e6`; health 200; checked answers pinned to PostgreSQL revision 2 | PASS (protected Preview API) |
+| Ownership, approval, three parts, exact citations | Hosted POST for Blue/Green, 02:50 grant, 03:10 revocation, C52-style question | Correct claims; three-part had two alert citations, registry v1 and revocation; inspected exact spans present | PASS (protected Preview API) |
+| Runbook, dependency versus cause, unsupported name/action | Hosted POST | Cited diagnostics without approval; dependency stated investigation lead; no execution or fabricated identity | PASS (protected Preview API) |
+| Clarification, two times, time validation, two views | Hosted POST with missing service/time, follow-up, distinct event/action times, as-known cutoff, invalid timestamp | Follow-up answered original runbook question; missing owner time clarified; invalid offsetless time 422; as-known 02:58 at event 03:02 abstained | PASS (sampled API); BLOCKED (interactive conversation/ambiguity breadth) |
+| No-discover and restricted reviewer | Hosted POST in public, discover-only, on-call, reviewer | Public generic/no citation; limited roles access route/no passage; reviewer suspected summary plus hydrated restricted citation | PASS (sampled API); BLOCKED (UI switching/races) |
+| Readable grant time | Hosted POST; local fix and C19/C21 assertion | Preview displayed ISO time; fix now renders a.m./p.m. UTC locally, but PostgreSQL test skipped here | FAIL (current Preview); BLOCKED (new Mac DB run) |
+| Browser layout, keyboard, inspector, refresh/history, persona races | `tests/browser_chat_smoke.cjs`, `tests/history_guard_smoke.cjs`, cloud browser | History allowlist VM passed earlier; cloud browser reached Vercel login, no interactive Preview check; headless Chromium unavailable here | BLOCKED |
+| Corpus, eval diversity, malformed/conflicting scenarios | Manifest/eval definition scripts and local Pytest; owner-reported Mac evaluation | 31 entries and 53 labels/36 scenarios structurally valid; owner reported 53/53 before display fix. Independent review of labels and held-out phrasings unrecorded | PASS (structure); BLOCKED (independent audit and current fix DB eval) |
+| Public Production revision, fail-closed, read-only role, stranger POST | Public POST from earlier session; Vercel environment key metadata | Production previously served fixtures without revision ID; only Preview target listed for DB URL/evidence mode; grants not independently checked | FAIL (current Production); BLOCKED (private config/grants) |
