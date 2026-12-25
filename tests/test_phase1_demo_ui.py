@@ -80,6 +80,8 @@ def test_ui_uses_answer_sentence_and_honest_dashboard_empty_state():
     assert "clearCitation(" in page
     assert "REG-CHECKOUT" not in page
     assert "Team Blue" not in page
+    assert '<option value="security_reviewer">security_reviewer</option>' in page
+    assert "simulated; not a login" in page
 
 
 def test_restricted_persona_cannot_inspect_hidden_evidence_in_response_or_ui():

@@ -297,7 +297,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:#f6f8fa;padding:12px;b
         <div><label for="incident_id">Incident ID</label><input id="incident_id" value="INC-104"></div>
         <div><label for="action_time">Action time (UTC ISO-8601)</label><input id="action_time" value="2026-03-01T03:10:00Z"></div>
         <div><label for="time_view">Time view</label><select id="time_view"><option value="latest_available">latest_available (default)</option><option value="as_known_at_T">as_known_at_T</option></select></div>
-        <div><label for="demo_persona">Demo persona (simulated)</label><select id="demo_persona"><option value="on_call_engineer">on_call_engineer</option><option value="discover_only_engineer">discover_only_engineer</option><option value="public">public/no_discover</option></select></div>
+        <div><label for="demo_persona">Demo persona (simulated; not a login)</label><select id="demo_persona"><option value="on_call_engineer">on_call_engineer</option><option value="discover_only_engineer">discover_only_engineer</option><option value="public">public/no_discover</option><option value="security_reviewer">security_reviewer</option></select></div>
       </div>
       <button class="primary" id="askBtn" type="button">Send fresh /ask request</button>
       <p class="hint">Read-only: no action is executed. Raw question text is not logged in telemetry.</p>
