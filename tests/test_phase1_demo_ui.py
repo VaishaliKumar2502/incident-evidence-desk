@@ -82,17 +82,20 @@ def test_ui_uses_answer_sentence_and_honest_dashboard_empty_state():
     assert "Team Blue" not in page
     assert '<option value="security_reviewer">Security reviewer</option>' in page
     assert "simulated; not a login" in page
-    assert 'id="question"' in page and 'id="recentQuestions"' in page
+    assert 'id="question"' in page and 'id="conversationList"' in page
     assert 'id="service_id"' not in page and 'id="event_time"' not in page
     assert 'id="incident_id"' not in page and 'id="action_time"' not in page
     assert 'id="time_view"' not in page
-    assert "pending_question: pendingAtSend" in page
-    assert "Only short nonrestricted questions are saved" in page
+    assert "conversation_id: activeConversationId" in page
+    assert "X-Demo-Session" in page
+    assert "sessionToken()" in page
+    assert "reopenConversation(" in page
+    assert "renderStoredMessages(" in page
+    assert "completeness-note" in page
     assert 'id="chatBody" class="chat-body"' in page
     assert 'id="evidenceDialog" class="evidence-dialog"' in page
     assert "generationAtSend !== generation" in page
     assert "activeRequest.abort()" in page
-    assert "!pendingAtSend" in page
     assert "event.key === 'Enter' && !event.shiftKey" in page
 
 

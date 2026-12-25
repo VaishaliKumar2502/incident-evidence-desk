@@ -3,15 +3,17 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from time import perf_counter
 from typing import Any, Optional
 
 import psycopg
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from .access import normalize_persona
+from .db import conversations as conv_store
 from .db.ask import RevisionUnavailableError, db_access_decision, db_normalize_persona, handle_db_request as handle_db_ask
 from .db.postgres import connect as db_connect
 from .domain import AskRequest, Outcome, parse_utc
@@ -31,6 +33,27 @@ def _db_url() -> str | None:
     if not url and (os.environ.get("VERCEL") or os.environ.get("INCIDENT_DESK_EVIDENCE_MODE") == "postgres"):
         raise RevisionUnavailableError("published PostgreSQL evidence is not configured")
     return url
+
+
+def _conversation_db_url() -> str:
+    url = _db_url()
+    if not url:
+        raise RevisionUnavailableError("conversation persistence requires PostgreSQL")
+    return url
+
+
+def _session_token(request: Request, body_token: str | None = None) -> str | None:
+    return request.headers.get("X-Demo-Session") or body_token
+
+
+OFFSETLESS_ISO = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?=[^\d:+Zz-]|$)"
+)
+
+
+def _offsetless_timestamp(question: str) -> str | None:
+    match = OFFSETLESS_ISO.search(question or "")
+    return match.group() if match else None
 
 
 class QuotaExhaustedError(RuntimeError):
@@ -78,6 +101,15 @@ class AskBody(BaseModel):
     conversation_context: Optional[dict[str, str]] = None  # synthetic browser-only context
     pending_question: Optional[str] = Field(default=None, max_length=500)
     pending_missing: Optional[str] = Field(default=None, max_length=64)
+    conversation_id: Optional[str] = Field(default=None, max_length=64)
+    session_token: Optional[str] = Field(default=None, max_length=128)
+
+    model_config = {"extra": "forbid"}
+
+
+class ConversationBody(BaseModel):
+    persona: str = Field(default="on_call_engineer", max_length=64)
+    session_token: Optional[str] = Field(default=None, max_length=128)
 
     model_config = {"extra": "forbid"}
 
@@ -85,6 +117,78 @@ class AskBody(BaseModel):
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+def _unavailable_conversations() -> JSONResponse:
+    return JSONResponse(status_code=503, content={
+        "error": "unavailable",
+        "detail": "Conversation history requires the published PostgreSQL database.",
+    })
+
+
+def _bad_session() -> JSONResponse:
+    return JSONResponse(status_code=404, content={"error": "conversation_not_found", "detail": "Conversation not found."})
+
+
+DEMO_PERSONAS = frozenset({"public", "discover_only_engineer", "on_call_engineer", "security_reviewer"})
+
+
+@app.post("/conversations")
+def create_conversation_endpoint(body: ConversationBody, request: Request) -> JSONResponse:
+    persona = (body.persona or "").strip().lower()
+    if persona not in DEMO_PERSONAS:
+        return JSONResponse(status_code=400, content={"error": "invalid_persona"})
+    try:
+        token_hash = conv_store.hash_session_token(_session_token(request, body.session_token))
+        db_url = _conversation_db_url()
+    except conv_store.ConversationAccessError:
+        return _bad_session()
+    except RevisionUnavailableError:
+        return _unavailable_conversations()
+    try:
+        with db_connect(db_url) as conn:
+            with conn.transaction():
+                conversation = conv_store.create_conversation(conn, token_hash, persona)
+    except psycopg.Error:
+        return _unavailable_conversations()
+    return JSONResponse(status_code=201, content=conversation)
+
+
+@app.get("/conversations")
+def list_conversations_endpoint(request: Request, persona: str = "on_call_engineer") -> JSONResponse:
+    try:
+        token_hash = conv_store.hash_session_token(_session_token(request))
+        db_url = _conversation_db_url()
+    except conv_store.ConversationAccessError:
+        return _bad_session()
+    except RevisionUnavailableError:
+        return _unavailable_conversations()
+    try:
+        with db_connect(db_url) as conn:
+            items = conv_store.list_conversations(conn, token_hash, persona=persona)
+    except psycopg.Error:
+        return _unavailable_conversations()
+    return JSONResponse(status_code=200, content={"conversations": items})
+
+
+@app.get("/conversations/{conversation_id}")
+def get_conversation_endpoint(conversation_id: str, request: Request, persona: str) -> JSONResponse:
+    try:
+        token_hash = conv_store.hash_session_token(_session_token(request))
+        conv_id = conv_store.validate_conversation_id(conversation_id)
+        db_url = _conversation_db_url()
+    except conv_store.ConversationAccessError:
+        return _bad_session()
+    except RevisionUnavailableError:
+        return _unavailable_conversations()
+    try:
+        with db_connect(db_url) as conn:
+            conversation = conv_store.get_conversation(conn, conv_id, token_hash, persona=persona)
+    except psycopg.Error:
+        return _unavailable_conversations()
+    if conversation is None:
+        return _bad_session()
+    return JSONResponse(status_code=200, content=conversation)
 
 
 @app.get("/metrics")
@@ -104,19 +208,60 @@ def demo_page() -> str:
 
 
 @app.post("/ask")
-def ask(body: AskBody) -> JSONResponse:
+def ask(body: AskBody, request: Request) -> JSONResponse:
     request_id = new_request_id()
     started = perf_counter()
     trace: list[dict[str, Any]] = []
-    inferred = infer_context(body.question, body.conversation_context,
-                             pending_question=body.pending_question, pending_missing=body.pending_missing)
+    demo_persona = body.demo_persona or body.viewer or "on_call_engineer"
+    conversation: dict[str, Any] | None = None
+    token_hash: str | None = None
+    conv_id: str | None = None
+    conv_db_url: str | None = None
+
+    if body.conversation_id or body.session_token or _session_token(request):
+        try:
+            token_hash = conv_store.hash_session_token(_session_token(request, body.session_token))
+            conv_db_url = _conversation_db_url()
+            if body.conversation_id:
+                conv_id = conv_store.validate_conversation_id(body.conversation_id)
+                with db_connect(conv_db_url) as conn:
+                    conversation = conv_store.get_conversation(conn, conv_id, token_hash, persona=demo_persona)
+                if conversation is None:
+                    return _bad_session()
+        except conv_store.ConversationAccessError:
+            return _bad_session()
+        except RevisionUnavailableError:
+            return _unavailable_conversations()
+        except psycopg.Error:
+            return _unavailable_conversations()
+
+    prior_context = conversation["context"] if conversation is not None else body.conversation_context
+    pending_question = (conversation["pending_question"] if conversation is not None else None) or body.pending_question
+    pending_missing = (conversation["pending_missing"] if conversation is not None else None) or body.pending_missing
+    inferred = infer_context(body.question, prior_context,
+                             pending_question=pending_question, pending_missing=pending_missing)
     service_id = body.service_id or body.service or inferred.get("service_id")
     event_time = body.event_time or body.incident_time or inferred.get("event_time")
     action_time = body.action_time or inferred.get("action_time")
     incident_id = body.incident_id or inferred.get("incident_id")
     as_known_at_utc = body.as_known_at_utc or inferred.get("as_known_at_utc")
-    demo_persona = body.demo_persona or body.viewer or "on_call_engineer"
     action = body.action or body.proposed_action
+
+    offsetless = _offsetless_timestamp(body.question)
+    if offsetless and not pending_question:
+        duration_ms = int((perf_counter() - started) * 1000)
+        _log_event(request_id, "INVALID_INPUT", 422, duration_ms, [], demo_persona)
+        telemetry.record({
+            "request_id": request_id, "outcome": "INVALID_INPUT", "http_status": 422,
+            "persona": demo_persona,
+            "duration_ms": duration_ms, "question_kind": ["validation"],
+            "stages": [{"stage": "validate", "status": "error", "duration_ms": duration_ms}],
+        })
+        return JSONResponse(status_code=422, content={
+            "error": "invalid_timestamp", "field": "question",
+            "detail": f"'{offsetless}' needs an explicit timezone (such as Z or +00:00), for example '{offsetless}Z'.",
+            "request_id": request_id,
+        })
 
     for name, val in [("event_time", event_time), ("action_time", action_time), ("as_known_at_utc", as_known_at_utc)]:
         if val is not None:
@@ -134,7 +279,7 @@ def ask(body: AskBody) -> JSONResponse:
                 return JSONResponse(status_code=422, content={"error": "invalid_timestamp", "field": name, "detail": str(e), "request_id": request_id})
 
     req = AskRequest(
-        question=body.pending_question or body.question,
+        question=pending_question or body.question,
         incident_id=incident_id,
         service_id=service_id,
         event_time=event_time,
@@ -224,6 +369,49 @@ def ask(body: AskBody) -> JSONResponse:
         payload["diagnostics"]["stages"] = [{"stage": s["stage"], "status": s["status"], "duration_ms": s.get("duration_ms",0), "detail": {"redacted": "hidden_by_policy"}} for s in trace]
         payload["diagnostics"]["access"] = "no_discover_redacted"
 
+    if conversation is not None and conv_id and token_hash and conv_db_url:
+        stored_context = dict(prior_context or {})
+        for key, value in (("service_id", service_id), ("incident_id", incident_id),
+                           ("event_time", event_time), ("action_time", action_time),
+                           ("as_known_at_utc", as_known_at_utc)):
+            if value:
+                stored_context[key] = value
+        missing = next((u.get("missing") for u in payload.get("unresolved", []) if u.get("missing")), None)
+        next_pending_question = req.question if missing else None
+        pieces = [c.get("display_text") or c.get("text") or "" for c in payload["claims"]]
+        if not pieces:
+            pieces = [u.get("reason") or "" for u in payload.get("unresolved", [])]
+        assistant_content = "\n\n".join(p for p in pieces if p) or payload.get("safe_next_step", "")
+        seen_cites: set[str] = set()
+        stored_citations: list[dict[str, Any]] = []
+        for c in payload["claims"]:
+            for cit in c.get("citations", []):
+                label = f"{cit['source_id']}@{cit['version_id']}#{cit['span_id']}"
+                if label not in seen_cites:
+                    seen_cites.add(label)
+                    stored_citations.append(cit)
+        try:
+            with db_connect(conv_db_url) as conn:
+                with conn.transaction():
+                    updated = conv_store.append_turn(
+                        conn, conv_id, token_hash,
+                        persona=demo_persona,
+                        user_content=body.question,
+                        assistant_content=assistant_content,
+                        citations=stored_citations,
+                        outcome=resp.outcome.value,
+                        complete=bool(payload.get("complete")),
+                        basis=payload.get("basis", {}),
+                        context=stored_context,
+                        pending_question=next_pending_question,
+                        pending_missing=missing,
+                    )
+            if updated is not None:
+                payload["conversation"] = updated
+        except psycopg.Error:
+            payload["conversation_warning"] = "Conversation could not be saved; retry if you need to reopen it later."
+    payload["conversation_id"] = conv_id
+
     _log_event(request_id, resp.outcome.value, status, duration_ms, trace, demo_persona)
     telemetry.record({
         "request_id": request_id,
@@ -250,16 +438,22 @@ header{margin-bottom:18px}
 h1{font-size:26px;margin:0 0 4px}
 .subtitle{margin:0;color:var(--muted);font-size:14px;max-width:860px}
 .grid{display:block;flex:1;min-height:0}
-.chat-card{height:clamp(530px,calc(100dvh - 155px),1000px);display:flex;flex-direction:column;min-height:0;padding:0;overflow:hidden}
-.chat-heading{padding:14px 18px;border-bottom:1px solid var(--line)}
-.chat-body{flex:1;min-height:0;overflow-y:auto;padding:14px 18px;overscroll-behavior:contain}
+.chat-card{height:clamp(420px,calc(100dvh - 180px),820px);display:flex;flex-direction:column;min-height:0;padding:0;overflow:hidden}
+.chat-heading{padding:12px 18px;border-bottom:1px solid var(--line)}
+.chat-body{flex:1;min-height:0;overflow-y:auto;padding:16px 18px;overscroll-behavior:contain}
 .composer{border-top:1px solid var(--line);padding:12px 18px;background:#fff}
-.composer textarea{min-height:56px;max-height:160px}
+.composer textarea{min-height:52px;max-height:150px}
 .composer-row{display:flex;align-items:end;gap:12px;flex-wrap:wrap}
-.persona-control{min-width:180px;max-width:240px;flex:1}
+.persona-control{min-width:170px;max-width:230px;flex:1}
 .persona-control label{margin:0 0 4px}
 .composer-actions{margin-left:auto}
 .secondary{margin-top:12px}
+.completeness-note{margin:8px 0 0;font-size:13px;color:#784b00;background:#fff6e0;border:1px solid #f0d69a;border-radius:6px;padding:6px 10px}
+.stored-citations{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
+.conversation-item{width:100%;text-align:left;border:1px solid var(--line);border-radius:8px;background:#fff;padding:8px 10px;margin:5px 0;cursor:pointer;font:inherit;color:inherit}
+.conversation-item:hover{background:#f4f8ff}
+.conversation-item.active{border-color:#9abbf0;background:#f0f6ff}
+.conversation-item-meta{font-size:11px;color:var(--muted);margin-top:3px}
 .evidence-dialog{width:min(680px,calc(100% - 24px));max-height:min(85dvh,800px);border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:0 20px 70px #14233b55}
 .evidence-dialog::backdrop{background:#14233b99}
 .evidence-dialog-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -339,7 +533,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:#f6f8fa;padding:12px;b
     <p class="hint" id="evidenceHint">Evidence for the selected citation.</p><div id="evidenceEmpty" class="empty-state">No evidence selected.</div>
     <div id="citation-detail" class="evidence-box"></div>
   </dialog>
-  <details class="card secondary"><summary>Recent questions on this browser</summary><div id="recentQuestions"></div><button id="clearHistory" type="button">Clear questions</button><p class="hint">Only short nonrestricted questions are saved in this browser. Reopen to ask again using current evidence and the selected simulated view. No answers or evidence are saved. This is not an authenticated company history.</p></details>
+  <details class="card secondary" id="historySection"><summary>Earlier conversations on this browser</summary><p class="hint" id="conversationStatus">Loading saved conversations...</p><div id="conversationList"></div><p class="hint">Conversations are saved in the demo database for this anonymous browser session only. They are not user accounts or authenticated history; any holder of this browser's session token can reopen them. Use the simulated role selector to see how access differs.</p></details>
   <div class="grid secondary">
     <details class="card">
       <summary>How this answer was reached</summary>
@@ -447,44 +641,172 @@ const OUTCOME_LABELS = {
 };
 let pending = null;
 let knownContext = {};
-const HISTORY_KEY = 'incident-desk-demo-questions-v1';
-// Allow only short, supported, synthetic questions. Never retain clarification replies or answers.
-function safeQuestion(q) {
-  if (typeof q !== 'string' || q.length > 180) return false;
-  // Store only fixed synthetic question shapes; arbitrary free text may contain confidential details.
-  const shapes = [
-    /^Who (?:owned|owns) (?:checkout|payments|orders|inventory|notifications|auth|catalog|shipping) at [a-z0-9 :.,-]+ UTC (?:on )?[0-9]{1,2} [A-Za-z]+ [0-9]{4}[?]$/i,
-    /^What does the (?:checkout|payments|orders|inventory|notifications|auth|catalog|shipping) timeout runbook recommend[?]$/i,
-    /^What alerts fired for (?:checkout|payments|orders|inventory|notifications|auth|catalog|shipping)[?]$/i
-  ];
-  return shapes.some(pattern => pattern.test(q));
-}
-function readQuestions() {
+let activeConversationId = null;
+let activePersona = $('demo_persona').value;
+const SESSION_KEY = 'incident-desk-demo-session-v1';
+const LEGACY_HISTORY_KEY = 'incident-desk-demo-questions-v1';
+
+function sessionToken() {
   try {
-    const saved = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
-    const safe = Array.isArray(saved) ? saved.filter(safeQuestion).slice(-20) : [];
-    if (JSON.stringify(safe) !== JSON.stringify(saved)) localStorage.setItem(HISTORY_KEY, JSON.stringify(safe));
-    return safe;
-  }
-  catch (e) { return []; }
+    let token = localStorage.getItem(SESSION_KEY);
+    if (!token || !/^[A-Za-z0-9_-]{24,128}$/.test(token)) {
+      const bytes = new Uint8Array(32);
+      crypto.getRandomValues(bytes);
+      token = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem(SESSION_KEY, token);
+      localStorage.removeItem(LEGACY_HISTORY_KEY);
+    }
+    return token;
+  } catch (e) { return null; }
 }
-function saveQuestion(q) {
-  if (!safeQuestion(q)) return;
-  try { localStorage.setItem(HISTORY_KEY, JSON.stringify([...readQuestions(), q].slice(-20))); }
-  catch (e) { /* private mode may disable storage; the conversation still works */ }
-  showRecentQuestions();
+
+function sessionHeaders() {
+  const token = sessionToken();
+  return token ? {'X-Demo-Session': token} : {};
 }
-function showRecentQuestions() {
-  const root = $('recentQuestions');
+
+function currentPersona() { return $('demo_persona').value; }
+
+function citationButton(label, cit, number) {
+  if (!cit.span_text) return null;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'citation-btn inline';
+  btn.textContent = '[' + number + ']';
+  btn.title = label;
+  btn.setAttribute('aria-label', 'Inspect evidence ' + number + ': ' + label);
+  btn.addEventListener('click', () => showCitation(label, cit));
+  return btn;
+}
+
+function showConversations(items) {
+  const root = $('conversationList');
   root.replaceChildren();
-  for (const question of readQuestions().slice().reverse()) {
+  if (!items.length) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = 'No saved conversations for this simulated role yet.';
+    root.appendChild(empty);
+    $('conversationStatus').textContent = 'Saved for this anonymous browser session only.';
+    return;
+  }
+  $('conversationStatus').textContent = 'Choose a conversation to reopen its messages and citations.';
+  for (const item of items) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = question;
-    button.style.display = 'block';
-    button.style.margin = '6px 0';
-    button.addEventListener('click', () => { invalidateConversation(); resetAnswer(); $('question').value = question; $('question').focus(); });
+    button.className = 'conversation-item' + (item.conversation_id === activeConversationId ? ' active' : '');
+    const title = document.createElement('div');
+    title.textContent = item.first_question;
+    const meta = document.createElement('div');
+    meta.className = 'conversation-item-meta';
+    meta.textContent = (item.message_count || 0) + ' messages · ' + (item.pending_missing ? 'awaiting a detail · ' : '') + (item.updated_at ? readableUtc(item.updated_at) : '');
+    button.appendChild(title);
+    button.appendChild(meta);
+    button.addEventListener('click', () => reopenConversation(item.conversation_id));
     root.appendChild(button);
+  }
+}
+
+async function refreshConversationList() {
+  if (!sessionToken()) return;
+  try {
+    const r = await fetch('/conversations?persona=' + encodeURIComponent(currentPersona()), {headers: sessionHeaders()});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    showConversations(data.conversations || []);
+  } catch (e) {
+    $('conversationStatus').textContent = 'Saved conversations are unavailable right now.';
+    $('conversationList').replaceChildren();
+  }
+}
+
+async function startNewConversation(message) {
+  const persona = currentPersona();
+  const gen = generation;
+  if (!sessionToken()) return;
+  try {
+    const r = await fetch('/conversations', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', ...sessionHeaders()},
+      body: JSON.stringify({persona: persona})
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    if (gen !== generation || persona !== currentPersona()) return;
+    activeConversationId = data.conversation_id;
+    activePersona = persona;
+    if (message) $('answerEmpty').textContent = message;
+    await refreshConversationList();
+  } catch (e) {
+    if (gen === generation) {
+      activeConversationId = null;
+      $('conversationStatus').textContent = 'Conversation saving is unavailable; questions still work without saved history.';
+    }
+  }
+}
+
+function renderStoredMessages(conversation) {
+  resetAnswer('Ask a question to see a short answer with precise, permitted citations.');
+  const claimsRoot = $('claims');
+  for (const msg of conversation.messages || []) {
+    const bubble = document.createElement('div');
+    bubble.className = 'chat-message ' + (msg.role === 'user' ? 'user' : 'assistant');
+    if (msg.role === 'user') {
+      bubble.textContent = msg.content;
+    } else {
+      const p = document.createElement('p');
+      p.className = 'answer-paragraph';
+      p.textContent = msg.content;
+      bubble.appendChild(p);
+      const cites = msg.citations || [];
+      if (cites.length) {
+        const row = document.createElement('div');
+        row.className = 'stored-citations';
+        cites.forEach((cit, i) => {
+          const label = cit.source_id + '@' + cit.version_id + '#' + cit.span_id;
+          const btn = citationButton(label, cit, i + 1);
+          if (btn) row.appendChild(btn);
+        });
+        bubble.appendChild(row);
+      }
+      const note = document.createElement('div');
+      note.className = 'hint';
+      note.textContent = msg.complete ? 'Complete answer · ' : 'Incomplete or needs clarification · ';
+      note.textContent += OUTCOME_LABELS[msg.outcome] || 'Could not answer';
+      bubble.appendChild(note);
+    }
+    claimsRoot.appendChild(bubble);
+  }
+  $('answerEmpty').style.display = 'none';
+  const lastAssistant = [...(conversation.messages || [])].reverse().find(m => m.role === 'assistant');
+  if (lastAssistant) {
+    setBadge(OUTCOME_LABELS[lastAssistant.outcome] || 'Could not answer', outcomeClass(lastAssistant.outcome, 200));
+    const basis = lastAssistant.basis || {};
+    $('snapshotLine').textContent = basis.revision_id
+      ? 'Evidence: published revision ' + basis.revision_id + (basis.as_known_at ? ', as known at ' + readableUtc(basis.as_known_at) : '')
+      : 'Saved answer';
+    $('diagnostics').textContent = JSON.stringify({conversation_id: conversation.conversation_id, basis: basis}, null, 2);
+  }
+  pending = conversation.pending_question ? {question: conversation.pending_question, missing: conversation.pending_missing} : null;
+  knownContext = conversation.context || {};
+  $('chatBody').scrollTop = $('chatBody').scrollHeight;
+}
+
+async function reopenConversation(conversationId) {
+  invalidateConversation();
+  const gen = generation;
+  const persona = currentPersona();
+  try {
+    const r = await fetch('/conversations/' + encodeURIComponent(conversationId) + '?persona=' + encodeURIComponent(persona), {headers: sessionHeaders()});
+    if (!r.ok) return;
+    const conversation = await r.json();
+    if (gen !== generation || persona !== currentPersona()) return;
+    activeConversationId = conversation.conversation_id;
+    activePersona = persona;
+    renderStoredMessages(conversation);
+    await refreshConversationList();
+  } catch (e) {
+    renderError(0, {error: 'network_error', detail: 'Could not reopen this conversation.'});
   }
 }
 
@@ -518,19 +840,28 @@ function render(data, status) {
       for (const cit of citations) {
         evidenceNumber += 1;
         const label = cit.source_id + '@' + cit.version_id + '#' + cit.span_id;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'citation-btn inline';
-        btn.textContent = '[' + evidenceNumber + ']';
-        btn.title = label;
-        btn.setAttribute('aria-label', 'Inspect evidence ' + evidenceNumber + ': ' + label);
-        btn.addEventListener('click', () => showCitation(label, cit));
-        part.appendChild(btn);
+        const btn = citationButton(label, cit, evidenceNumber);
+        if (btn) part.appendChild(btn);
       }
     }
     answer.appendChild(part);
   }
   if (claims.length) assistant.appendChild(answer);
+
+  if (!data.complete && (data.outcome !== 'ANSWERED' || (data.unresolved || []).length)) {
+    const note = document.createElement('div');
+    note.className = 'completeness-note';
+    note.textContent = (data.unresolved || []).length
+      ? 'One more detail is needed before I can answer completely.'
+      : 'The permitted evidence does not establish every part of this question.';
+    assistant.appendChild(note);
+  }
+  if (data.conversation_warning) {
+    const note = document.createElement('div');
+    note.className = 'completeness-note';
+    note.textContent = data.conversation_warning;
+    assistant.appendChild(note);
+  }
 
   const unresolvedRoot = document.createElement('div');
   if ((data.unresolved || []).length) {
@@ -569,17 +900,17 @@ function renderError(status, data) {
   err.style.display = 'block';
 
   const title = document.createElement('strong');
-  title.textContent = status ? 'Request failed (HTTP ' + status + ')' : 'Request failed';
+  title.textContent = status === 422 ? 'Please fix the time format' : 'Something went wrong';
   err.appendChild(title);
 
   const message = document.createElement('div');
   if (data && data.error === 'invalid_timestamp') {
-    message.textContent = 'Invalid timestamp' + (data.field ? ' in ' + data.field : '') + ': ' + (data.detail || 'use an ISO-8601 time with a timezone.');
+    message.textContent = data.detail || 'Please include a timezone such as Z or +00:00 (for example 2026-03-01T02:14:00Z). I will not assume a timezone.';
   } else if (data && data.outcome === 'UNAVAILABLE') {
     const reason = data.unresolved && data.unresolved[0] && data.unresolved[0].reason;
-    message.textContent = reason || data.safe_next_step || 'A required evidence source is unavailable.';
+    message.textContent = reason || data.safe_next_step || 'The evidence source is temporarily unavailable. Please try again shortly.';
   } else {
-    message.textContent = (data && (data.detail || data.error || data.safe_next_step)) || 'Could not reach /ask. Check that the local server is running.';
+    message.textContent = 'Could not check the evidence right now. Please try again.';
   }
   err.appendChild(message);
 
@@ -723,61 +1054,6 @@ async function loadMetrics() {
   }
 }
 
-async function ask() {
-  const btn = $('askBtn');
-  const message = $('question').value.trim();
-  if (!message) { $('question').focus(); return; }
-  const pendingAtSend = pending;
-  const activeQuestion = pendingAtSend ? pendingAtSend.question : message;
-  const generationAtSend = generation;
-  const controller = new AbortController();
-  activeRequest = controller;
-  const personaAtSend = $('demo_persona').value;
-  btn.disabled = true;
-  btn.textContent = 'Checking evidence...';
-  $('answerEmpty').style.display = 'none';
-  $('errorBox').style.display = 'none';
-  clearCitation();
-  const userMessage = document.createElement('div');
-  userMessage.className = 'chat-message user';
-  userMessage.textContent = message;
-  $('claims').appendChild(userMessage);
-  $('question').value = '';
-  const body = {
-    question: message,
-    conversation_context: knownContext,
-    pending_question: pendingAtSend ? activeQuestion : null,
-    pending_missing: pendingAtSend ? pendingAtSend.missing : null,
-    demo_persona: personaAtSend || null
-  };
-  try {
-    const r = await fetch('/ask', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), signal: controller.signal});
-    let data = null;
-    try { data = await r.json(); } catch (e) { data = {error: 'invalid_response'}; }
-    if (generationAtSend !== generation || personaAtSend !== $('demo_persona').value) return;
-    if (!r.ok) renderError(r.status, data);
-    else {
-      knownContext = data.conversation_context || knownContext;
-      const missing = (data.unresolved || []).find(x => x.missing);
-      pending = missing ? {question: activeQuestion, missing: missing.missing} : null;
-      if (!pendingAtSend && data.outcome !== 'ACCESS_REQUIRED' &&
-          !data.claims?.some(c => c.claim_type === 'restricted_note_summary')) saveQuestion(message);
-      render(data, r.status);
-    }
-  } catch (e) {
-    if (generationAtSend === generation && personaAtSend === $('demo_persona').value && e.name !== 'AbortError') {
-      renderError(0, {error: 'network_error', detail: 'Could not reach /ask. Check that the local server is running.'});
-    }
-  } finally {
-    if (generationAtSend === generation) {
-      activeRequest = null;
-      btn.disabled = false;
-      btn.textContent = 'Send';
-      await loadMetrics();
-    }
-  }
-}
-
 let generation = 0;
 let activeRequest = null;
 function invalidateConversation() {
@@ -790,18 +1066,95 @@ function invalidateConversation() {
   knownContext = {};
   clearCitation();
 }
+
+async function ask() {
+  const btn = $('askBtn');
+  const message = $('question').value.trim();
+  if (!message) { $('question').focus(); return; }
+  const pendingAtSend = pending;
+  const activeQuestion = pendingAtSend ? pendingAtSend.question : message;
+  const generationAtSend = generation;
+  const controller = new AbortController();
+  activeRequest = controller;
+  const personaAtSend = currentPersona();
+  btn.disabled = true;
+  btn.textContent = 'Checking evidence...';
+  $('answerEmpty').style.display = 'none';
+  $('errorBox').style.display = 'none';
+  clearCitation();
+  const userMessage = document.createElement('div');
+  userMessage.className = 'chat-message user';
+  userMessage.textContent = message;
+  $('claims').appendChild(userMessage);
+  $('question').value = '';
+
+  if (!activeConversationId && sessionToken()) await startNewConversation();
+  if (generationAtSend !== generation || personaAtSend !== currentPersona()) return;
+
+  const body = {
+    question: message,
+    conversation_id: activeConversationId,
+    demo_persona: personaAtSend
+  };
+  if (!activeConversationId) {
+    body.conversation_context = knownContext;
+    body.pending_question = pendingAtSend ? activeQuestion : null;
+    body.pending_missing = pendingAtSend ? pendingAtSend.missing : null;
+  }
+  try {
+    const r = await fetch('/ask', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', ...sessionHeaders()},
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+    let data = null;
+    try { data = await r.json(); } catch (e) { data = {error: 'invalid_response'}; }
+    if (generationAtSend !== generation || personaAtSend !== currentPersona()) return;
+    if (!r.ok) {
+      renderError(r.status, data);
+    } else {
+      knownContext = data.conversation_context || knownContext;
+      const missing = (data.unresolved || []).find(x => x.missing);
+      pending = missing ? {question: activeQuestion, missing: missing.missing} : null;
+      render(data, r.status);
+      refreshConversationList();
+    }
+  } catch (e) {
+    if (generationAtSend === generation && personaAtSend === currentPersona() && e.name !== 'AbortError') {
+      renderError(0, {error: 'network_error', detail: 'Could not reach the evidence service.'});
+    }
+  } finally {
+    if (generationAtSend === generation) {
+      activeRequest = null;
+      btn.disabled = false;
+      btn.textContent = 'Send';
+      await loadMetrics();
+    }
+  }
+}
+
 $('askBtn').addEventListener('click', ask);
 $('question').addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!$('askBtn').disabled) ask(); }
 });
-$('newBtn').addEventListener('click', () => { invalidateConversation(); resetAnswer(); $('question').focus(); });
-$('clearHistory').addEventListener('click', () => { try { localStorage.removeItem(HISTORY_KEY); } catch (e) {} showRecentQuestions(); });
+$('newBtn').addEventListener('click', () => {
+  invalidateConversation();
+  resetAnswer();
+  startNewConversation();
+  $('question').focus();
+});
 $('demo_persona').addEventListener('change', () => {
   invalidateConversation();
-  resetAnswer('Persona changed. The previous answer and evidence were cleared for the selected persona.');
+  activeConversationId = null;
+  activePersona = currentPersona();
+  resetAnswer('View changed. The previous answer, metadata and evidence were cleared for the selected persona.');
   loadMetrics();
+  startNewConversation('View changed. Ask a question for the selected persona.');
+  refreshConversationList();
 });
-showRecentQuestions();
+startNewConversation();
+refreshConversationList();
 loadMetrics();
 </script></body></html>"""
 

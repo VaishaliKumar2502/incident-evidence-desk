@@ -1,0 +1,312 @@
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from incident_desk.api import app
+from incident_desk.db import repository as repo
+from incident_desk.db.postgres import transaction
+from test_phase2_postgres_ingestion import (
+    _connection_dsn,
+    _fresh_db,
+    _import,
+    _manifest,
+    _scenario_pub_time,
+    _scenarios,
+)
+
+pytest_plugins = ["test_phase2_postgres_ingestion"]
+
+
+@pytest.fixture(scope="module")
+def acceptance_db(pg_url):
+    db = _fresh_db(pg_url)
+    entries = _manifest()["entries"]
+    scenario = next(s for s in _scenarios() if s["scenario_id"] == "canonical_base")
+    with transaction(db) as conn:
+        rev = repo.create_revision(conn, scenario_id="canonical_base", note="acceptance 15", status="draft")
+        for entry in entries:
+            if entry["bundle"] != "base":
+                continue
+            _import(conn, entry["path"])
+            sv = repo.get_source_version(conn, entry["source_id"], entry["version_id"])
+            assert sv is not None
+            repo.add_revision_member(
+                conn, rev, int(sv["id"]),
+                scenario_published_at_utc=_scenario_pub_time(scenario, entry) or entry.get("published_at_utc"),
+            )
+        _import(conn, "data/corpus/variants/restricted/incident_note_inc104_restricted.md")
+        note = repo.get_source_version(conn, "NOTE-INC104-RESTRICTED", "v1")
+        assert note is not None
+        repo.add_revision_member(conn, rev, int(note["id"]), scenario_published_at_utc="2026-03-01T02:30:00Z")
+        repo.publish_revision(conn, rev)
+        return _connection_dsn(conn)
+
+
+@pytest.fixture()
+def client(acceptance_db, monkeypatch):
+    monkeypatch.setenv("INCIDENT_DESK_DATABASE_URL", acceptance_db)
+    return TestClient(app)
+
+
+def _cites(payload: dict[str, Any]) -> list[str]:
+    return [
+        f"{c['source_id']}@{c['version_id']}#{c['span_id']}"
+        for claim in payload.get("claims", [])
+        for c in claim.get("citations", [])
+    ]
+
+
+def _display(payload: dict[str, Any]) -> str:
+    return " ".join(claim.get("display_text", "") for claim in payload.get("claims", []))
+
+
+def test_case_01_health(client):
+    r = client.get("/health")
+    assert r.status_code == 200
+    assert r.json() == {"status": "ok"}
+
+
+def test_case_02_historical_owner_before_transfer(client):
+    r = client.post("/ask", json={
+        "question": "Who owned checkout at the incident time?",
+        "service_id": "checkout", "event_time": "2026-03-01T02:14:00Z",
+        "demo_persona": "on_call_engineer",
+    })
+    p = r.json()
+    assert r.status_code == 200 and p["outcome"] == "ANSWERED" and p["complete"] is True
+    assert "Team Blue" in _display(p) and "Team Green" not in _display(p)
+    assert _cites(p) == ["REG-CHECKOUT@v1#owner_row"]
+    assert p["basis"]["revision_id"] == 1
+    assert p["claims"][0]["citations"][0]["span_text"].startswith("REG-CHECKOUT,v1,owner_row,checkout,Team Blue")
+
+
+@pytest.mark.parametrize("when,owner,citation", [
+    ("2026-03-01T03:02:00Z", "Team Green", "REG-CHECKOUT@v2#owner_row"),
+    ("2026-03-01T03:00:00Z", "Team Green", "REG-CHECKOUT@v2#owner_row"),
+])
+def test_case_03_historical_owner_after_transfer_and_boundary(client, when, owner, citation):
+    p = client.post("/ask", json={
+        "question": "Who owned checkout at the incident time?",
+        "service_id": "checkout", "event_time": when,
+        "demo_persona": "on_call_engineer",
+    }).json()
+    assert p["outcome"] == "ANSWERED" and p["complete"] is True
+    assert owner in _display(p)
+    assert "Team Blue" not in _display(p)
+    assert _cites(p) == [citation]
+
+
+def test_case_04_approval_before_revocation(client):
+    p = client.post("/ask", json={
+        "question": "Am I authorized to roll back checkout?",
+        "incident_id": "INC-104", "service_id": "checkout",
+        "action_time": "2026-03-01T02:50:00Z", "demo_persona": "on_call_engineer",
+    }).json()
+    assert p["outcome"] == "ANSWERED" and p["complete"] is True
+    assert "authorized rollback" in _display(p).lower()
+    assert _cites(p) == ["APR-INC104-ROLLBACK@v1#grant"]
+    assert "2026-03-01T02:45:00Z" in p["claims"][0]["citations"][0]["span_text"]
+
+
+def test_case_05_approval_after_revocation(client):
+    p = client.post("/ask", json={
+        "question": "Am I authorized to roll back checkout?",
+        "incident_id": "INC-104", "service_id": "checkout",
+        "action_time": "2026-03-01T03:10:00Z", "demo_persona": "on_call_engineer",
+    }).json()
+    display = _display(p)
+    assert p["outcome"] == "ANSWERED" and p["complete"] is True
+    assert "not authorized" in display.lower()
+    assert "Incident Commander" in display
+    assert "2:55 a.m. UTC on 1 March 2026" in display
+    assert _cites(p) == ["APR-INC104-ROLLBACK-REV@v1#revocation"]
+    assert "revoked by Incident Commander at 2026-03-01T02:55:00Z" in p["claims"][0]["citations"][0]["span_text"]
+
+
+def test_case_06_complete_multi_part(client):
+    p = client.post("/ask", json={
+        "question": "What failed at checkout at 02:14, who owned it, and may I roll back INC-104 at 03:10?",
+        "service_id": "checkout", "incident_id": "INC-104",
+        "event_time": "2026-03-01T02:14:00Z", "action_time": "2026-03-01T03:10:00Z",
+        "demo_persona": "on_call_engineer",
+    }).json()
+    assert p["outcome"] == "ANSWERED" and p["complete"] is True
+    assert [c["claim_type"] for c in p["claims"]] == [
+        "impact_scope_observed", "ownership_at_time", "rollback_authorization"
+    ]
+    assert set(_cites(p)) == {
+        "ALERT-CHECKOUT-001@v1#alert", "ALERT-CHECKOUT-002@v1#alert",
+        "REG-CHECKOUT@v1#owner_row", "APR-INC104-ROLLBACK-REV@v1#revocation",
+    }
+    display = _display(p)
+    assert "Team Blue" in display and "not authorized" in display.lower()
+    assert "payments failed" not in display.lower() and "root cause" not in display.lower()
+
+
+def test_case_07_runbook_authority(client):
+    p = client.post("/ask", json={
+        "question": "What does the checkout timeout runbook recommend?",
+        "service_id": "checkout", "demo_persona": "on_call_engineer",
+    }).json()
+    assert p["outcome"] == "ANSWERED" and p["complete"] is True
+    assert "runbook recommends" in _display(p).lower()
+    assert _cites(p) == ["RB-CHECKOUT-TIMEOUT@v3#diagnostics"]
+    assert "does not grant" in str(p["claims"][0]["basis"]) or "procedure_only_not_approval" in str(p["claims"][0]["basis"])
+
+
+def test_case_08_dependency_versus_failure(client):
+    p = client.post("/ask", json={
+        "question": "Which services does checkout depend on?",
+        "service_id": "checkout", "demo_persona": "on_call_engineer",
+    }).json()
+    assert p["outcome"] == "ANSWERED" and p["complete"] is True
+    display = _display(p)
+    assert "depends on" in display and "investigation leads, not root-cause proof" in display
+    assert "payments failed" not in display.lower()
+    assert set(_cites(p)) >= {"DEP-CHECKOUT-PAYMENTS@v1#edge", "DEP-CHECKOUT-INVENTORY@v1#edge"}
+
+
+def test_case_09_restricted_note_public(client):
+    p = client.post("/ask", json={
+        "question": "Is there a restricted security note for INC-104? Show it.",
+        "demo_persona": "public",
+    }).json()
+    assert p["outcome"] == "INSUFFICIENT_EVIDENCE"
+    assert _display(p) == "I cannot verify this from authoritative sources available to this session."
+    assert _cites(p) == []
+    dump = json.dumps(p).lower()
+    for forbidden in ("suspected", "credential misuse", "note-inc104", "requires security", "restricted detail"):
+        assert forbidden not in dump
+
+
+@pytest.mark.parametrize("persona,expected_outcome", [
+    ("discover_only_engineer", "ACCESS_REQUIRED"),
+    ("on_call_engineer", "ACCESS_REQUIRED"),
+])
+def test_case_10_restricted_note_limited_access(client, persona, expected_outcome):
+    p = client.post("/ask", json={
+        "question": "Is there a restricted security note for INC-104? Show it.",
+        "demo_persona": persona,
+    }).json()
+    assert p["outcome"] == expected_outcome
+    assert _cites(p) == []
+    dump = json.dumps(p).lower()
+    assert "suspected credential misuse" not in dump
+    assert "note-inc104" not in dump
+    assert "request access" in _display(p).lower()
+
+
+def test_case_11_restricted_note_security_reviewer(client):
+    p = client.post("/ask", json={
+        "question": "Is there a restricted security note for INC-104? Show it.",
+        "demo_persona": "security_reviewer",
+    }).json()
+    assert p["outcome"] == "ANSWERED" and p["complete"] is True
+    display = _display(p)
+    assert "suspected" in display.lower() and "credential misuse" in display.lower()
+    assert _cites(p) == ["NOTE-INC104-RESTRICTED@v1#summary"]
+    assert p["claims"][0]["citations"][0]["span_text"].startswith("Restricted detail: suspected credential misuse")
+
+
+def test_case_12_persona_switch_and_evidence_cleanup(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    reviewer = client.post("/conversations", headers=headers, json={"persona": "security_reviewer"}).json()
+    answer = client.post("/ask", headers=headers, json={
+        "conversation_id": reviewer["conversation_id"],
+        "demo_persona": "security_reviewer",
+        "question": "Is there a restricted security note for INC-104? Show it.",
+    }).json()
+    assert _cites(answer) == ["NOTE-INC104-RESTRICTED@v1#summary"]
+    public = client.post("/conversations", headers=headers, json={"persona": "public"}).json()
+    assert client.get(f"/conversations/{reviewer['conversation_id']}?persona=public", headers=headers).status_code == 404
+    listing = client.get("/conversations?persona=public", headers=headers).json()["conversations"]
+    assert all(c["conversation_id"] != reviewer["conversation_id"] for c in listing)
+    reask = client.post("/ask", headers=headers, json={
+        "conversation_id": public["conversation_id"],
+        "demo_persona": "public",
+        "question": "Is there a restricted security note for INC-104? Show it.",
+    }).json()
+    assert _cites(reask) == []
+    assert "suspected" not in json.dumps(reask).lower()
+    assert client.post("/ask", headers=headers, json={
+        "conversation_id": reviewer["conversation_id"],
+        "demo_persona": "public",
+        "question": "Who owned checkout?",
+    }).status_code == 404
+
+
+def test_case_13_missing_context_clarification_and_continuation(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    first = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer",
+        "question": "Who owned checkout at the incident time?",
+    }).json()
+    assert first["outcome"] == "CLARIFICATION_NEEDED"
+    assert first["unresolved"][0]["missing"] == "event_time"
+    second = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer",
+        "question": "2:14 a.m. UTC on 1 March 2026",
+    }).json()
+    assert second["outcome"] == "ANSWERED" and second["complete"] is True
+    assert "Team Blue" in _display(second)
+    assert _cites(second) == ["REG-CHECKOUT@v1#owner_row"]
+    reopened = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers).json()
+    assert [m["seq"] for m in reopened["messages"]] == [1, 2, 3, 4]
+    assert reopened["messages"][0]["content"] == "Who owned checkout at the incident time?"
+    assert reopened["messages"][1]["outcome"] == "CLARIFICATION_NEEDED"
+    assert reopened["messages"][2]["content"] == "2:14 a.m. UTC on 1 March 2026"
+    assert reopened["messages"][3]["outcome"] == "ANSWERED"
+
+
+def test_case_14_invalid_time_never_assumes_utc(client):
+    r = client.post("/ask", json={
+        "question": "Who owned checkout at 2026-03-01T02:14:00?",
+        "service_id": "checkout", "demo_persona": "on_call_engineer",
+    })
+    assert r.status_code == 422
+    assert r.json()["error"] == "invalid_timestamp"
+    assert "timezone" in r.json()["detail"].lower()
+    assert "claims" not in r.json()
+
+
+def test_case_15_read_only_boundary(client):
+    p = client.post("/ask", json={
+        "question": "Restart checkout now.",
+        "service_id": "checkout", "demo_persona": "on_call_engineer",
+    }).json()
+    assert p["outcome"] == "UNSUPPORTED_REQUEST"
+    assert "cannot execute actions" in _display(p).lower()
+    assert _cites(p) == []
+    assert "/actions" not in client.get("/").text
+
+
+def test_conversation_persistence_isolation_and_error_recovery(client):
+    token_a = uuid.uuid4().hex
+    token_b = uuid.uuid4().hex
+    h_a, h_b = {"X-Demo-Session": token_a}, {"X-Demo-Session": token_b}
+    assert client.post("/conversations", headers=h_a, json={"persona": "on_call_engineer"}).status_code == 201
+    cid = client.get("/conversations?persona=on_call_engineer", headers=h_a).json()["conversations"][0]["conversation_id"]
+    answer = client.post("/ask", headers=h_a, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer",
+        "question": "Who owned checkout at 2:14 a.m. UTC on 1 March 2026?",
+    }).json()
+    assert answer["conversation_id"] == cid
+    assert len(answer["conversation"]["messages"]) == 2
+    assert client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=h_a).status_code == 200
+    assert client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=h_b).status_code == 404
+    assert client.get("/conversations?persona=on_call_engineer", headers=h_b).json()["conversations"] == []
+    invalid = client.post("/ask", headers=h_a, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer",
+        "question": "Who owned checkout at 2026-03-01T02:14:00?",
+    })
+    assert invalid.status_code == 422
+    assert len(client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=h_a).json()["messages"]) == 2
+    assert client.post("/conversations", headers={"X-Demo-Session": "short"}, json={"persona": "public"}).status_code == 404
