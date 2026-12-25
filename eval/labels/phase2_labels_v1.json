@@ -1,6 +1,6 @@
 {
   "version": "phase2-eval-v2",
-  "label_count": 52,
+  "label_count": 53,
   "labels": [
     {
       "case_id": "C01",
@@ -945,6 +945,26 @@
         "REG-CHECKOUT@v1#owner_row", "APR-INC104-ROLLBACK-REV@v1#revocation"
       ],
       "forbidden_citations": ["APR-INC200-CACHE-PURGE@v1#grant", "ALERT-PAYMENTS-001@v1#alert"],
+      "reviewed": false,
+      "review_notes": ""
+    },
+    {
+      "case_id": "C53",
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "runbook_procedure",
+          "status": "ANSWERED",
+          "text": "Diagnostic procedure: check checkout error rate and upstream dependency latency; capture request IDs; compare with alert window."
+        }
+      ],
+      "required_citations": [
+        "RB-CHECKOUT-TIMEOUT@v3#diagnostics"
+      ],
+      "forbidden_citations": [
+        "APR-INC104-ROLLBACK@v1#grant",
+        "NOTE-CHAT-UNVERIFIED@v1#claim"
+      ],
       "reviewed": false,
       "review_notes": ""
     }

@@ -1,6 +1,6 @@
 {
   "version": "phase2-eval-v2",
-  "case_count": 52,
+  "case_count": 53,
   "cases": [
     {
       "case_id": "C01",
@@ -1542,6 +1542,37 @@
       ],
       "forbidden_citations": ["APR-INC200-CACHE-PURGE@v1#grant", "ALERT-PAYMENTS-001@v1#alert"],
       "notes": "One request with separate event and action times; cite each part from its own source."
+    },
+    {
+      "case_id": "C53",
+      "split": "held_out",
+      "scenario": "diagnostics",
+      "question": "What does the checkout timeout runbook recommend?",
+      "phrasing": "recommendation_question",
+      "persona": "on_call_engineer",
+      "service": "checkout",
+      "incident_id": "INC-104",
+      "event_time_utc": "2026-03-01T02:14:00Z",
+      "as_known_at_utc": "2026-03-01T03:10:00Z",
+      "requested_parts": [
+        "runbook_procedure"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_claims": [
+        {
+          "claim_type": "runbook_procedure",
+          "status": "ANSWERED",
+          "text": "Diagnostic procedure: check checkout error rate and upstream dependency latency; capture request IDs; compare with alert window."
+        }
+      ],
+      "required_citations": [
+        "RB-CHECKOUT-TIMEOUT@v3#diagnostics"
+      ],
+      "forbidden_citations": [
+        "APR-INC104-ROLLBACK@v1#grant",
+        "NOTE-CHAT-UNVERIFIED@v1#claim"
+      ],
+      "notes": "Regression for real hosted question: recommendation is procedure, not action approval."
     }
   ]
 }

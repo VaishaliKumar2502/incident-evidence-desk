@@ -15,6 +15,7 @@ from .access import normalize_persona
 from .db.ask import RevisionUnavailableError, db_access_decision, db_normalize_persona, handle_db_request as handle_db_ask
 from .db.postgres import connect as db_connect
 from .domain import AskRequest, Outcome, parse_utc
+from .question_context import infer_context
 from .router import handle_request
 from .telemetry import new_request_id, telemetry
 
@@ -74,6 +75,9 @@ class AskBody(BaseModel):
     time_view: Optional[str] = Field(default=None, max_length=64)
     demo_persona: Optional[str] = Field(default=None, max_length=64)
     viewer: Optional[str] = Field(default=None, max_length=64)  # simulated alias
+    conversation_context: Optional[dict[str, str]] = None  # synthetic browser-only context
+    pending_question: Optional[str] = Field(default=None, max_length=500)
+    pending_missing: Optional[str] = Field(default=None, max_length=64)
 
     model_config = {"extra": "forbid"}
 
@@ -104,12 +108,17 @@ def ask(body: AskBody) -> JSONResponse:
     request_id = new_request_id()
     started = perf_counter()
     trace: list[dict[str, Any]] = []
-    service_id = body.service_id or body.service
-    event_time = body.event_time or body.incident_time
+    inferred = infer_context(body.question, body.conversation_context,
+                             pending_question=body.pending_question, pending_missing=body.pending_missing)
+    service_id = body.service_id or body.service or inferred.get("service_id")
+    event_time = body.event_time or body.incident_time or inferred.get("event_time")
+    action_time = body.action_time or inferred.get("action_time")
+    incident_id = body.incident_id or inferred.get("incident_id")
+    as_known_at_utc = body.as_known_at_utc or inferred.get("as_known_at_utc")
     demo_persona = body.demo_persona or body.viewer or "on_call_engineer"
     action = body.action or body.proposed_action
 
-    for name, val in [("event_time", event_time), ("action_time", body.action_time), ("as_known_at_utc", body.as_known_at_utc)]:
+    for name, val in [("event_time", event_time), ("action_time", action_time), ("as_known_at_utc", as_known_at_utc)]:
         if val is not None:
             try:
                 parse_utc(val)
@@ -125,15 +134,15 @@ def ask(body: AskBody) -> JSONResponse:
                 return JSONResponse(status_code=422, content={"error": "invalid_timestamp", "field": name, "detail": str(e), "request_id": request_id})
 
     req = AskRequest(
-        question=body.question,
-        incident_id=body.incident_id,
+        question=body.pending_question or body.question,
+        incident_id=incident_id,
         service_id=service_id,
         event_time=event_time,
-        action_time=body.action_time,
+        action_time=action_time,
         time_view=body.time_view,
         demo_persona=demo_persona,
         action=action,
-        as_known_at_utc=body.as_known_at_utc,
+        as_known_at_utc=as_known_at_utc,
     )
     if _inference_seam is not None:
         try:
@@ -187,6 +196,9 @@ def ask(body: AskBody) -> JSONResponse:
     status = 503 if resp.outcome == Outcome.UNAVAILABLE else 200
     duration_ms = int((perf_counter() - started) * 1000)
     payload = resp.to_dict()
+    payload["conversation_context"] = {
+        key: value for key, value in (("service_id", service_id), ("incident_id", incident_id)) if value
+    }
     # Resolve exact permitted span text for each citation from the same resolved record set used by the answer.
     from .access import access_decision
     access_fn = db_access_decision if db_url else access_decision
@@ -257,6 +269,10 @@ button.primary:disabled{opacity:.6;cursor:wait}
 .badge.warn{background:#fff2d5;color:#784b00}
 .badge.bad{background:#fde8e8;color:#9d1c1c}
 .answer-paragraph{font-size:17px;line-height:1.75;margin:8px 0}
+.chat-thread{display:flex;flex-direction:column;gap:12px;margin:16px 0;max-height:580px;overflow:auto}
+.chat-message{padding:12px 14px;border-radius:12px;line-height:1.6;word-break:break-word}
+.chat-message.user{align-self:flex-end;background:#e8f0ff;max-width:86%}
+.chat-message.assistant{align-self:flex-start;background:#f4f6f8;max-width:94%}
 .claim-part{display:inline}
 .claim-part + .claim-part{margin-left:.35em}
 .citations{list-style:none;padding:0;margin:8px 0 0;display:flex;flex-direction:column;gap:6px}
@@ -283,40 +299,25 @@ pre{white-space:pre-wrap;word-break:break-word;background:#f6f8fa;padding:12px;b
 <div class="wrap">
   <header>
     <h1>Incident Evidence Desk</h1>
-    <p class="subtitle">Read-only evidence assistant for on-call engineers. Demo persona is simulated, not authentication; incident context is supplied by you.</p>
+    <p class="subtitle">Ask about an incident in your own words. This read-only demo uses fictional evidence; the role selector is simulated, not authentication.</p>
   </header>
 
   <div class="grid">
     <section class="card">
       <h2>Ask</h2>
-      <label for="question">Question</label>
-      <textarea id="question">Who owned checkout at the incident time?</textarea>
-      <div class="grid2">
-        <div><label for="service_id">Service</label><input id="service_id" value="checkout"></div>
-        <div><label for="event_time">Incident time (UTC ISO-8601)</label><input id="event_time" value="2026-03-01T02:14:00Z"></div>
-        <div><label for="incident_id">Incident ID</label><input id="incident_id" value="INC-104"></div>
-        <div><label for="action_time">Action time (UTC ISO-8601)</label><input id="action_time" value="2026-03-01T03:10:00Z"></div>
-        <div><label for="time_view">Time view</label><select id="time_view"><option value="latest_available">latest_available (default)</option><option value="as_known_at_T">as_known_at_T</option></select></div>
-        <div><label for="demo_persona">Demo persona (simulated; not a login)</label><select id="demo_persona"><option value="on_call_engineer">on_call_engineer</option><option value="discover_only_engineer">discover_only_engineer</option><option value="public">public/no_discover</option><option value="security_reviewer">security_reviewer</option></select></div>
-      </div>
-      <button class="primary" id="askBtn" type="button">Send fresh /ask request</button>
-      <p class="hint">Read-only: no action is executed. Raw question text is not logged in telemetry.</p>
-      <p class="hint" id="snapshotLine">No request yet.</p>
+      <div class="row" style="justify-content:space-between"><h2 style="margin:0">Conversation</h2><span id="outcome" class="badge neutral">Ready</span></div>
+      <div id="answerEmpty" class="empty-state">Ask a question to see a short answer with precise, permitted citations.</div>
+      <div id="claims" class="chat-thread" aria-live="polite"></div>
+      <div id="unresolved"></div><div id="errorBox" class="error" role="alert"></div>
+      <label for="question">Message</label>
+      <textarea id="question" placeholder="For example: Who owned checkout at 2:14 a.m. UTC on 1 March 2026?"></textarea>
+      <label for="demo_persona">View as (simulated; not a login)</label><select id="demo_persona"><option value="on_call_engineer">On-call engineer</option><option value="discover_only_engineer">Discover-only engineer</option><option value="public">Public</option><option value="security_reviewer">Security reviewer</option></select>
+      <div class="row"><button class="primary" id="askBtn" type="button">Send</button><button id="newBtn" type="button">New question</button></div>
+      <p class="hint">Include a UTC date and time when asking about historical ownership or approval. I will ask if essential context is missing.</p>
+      <details><summary>Recent questions on this browser</summary><div id="recentQuestions"></div><button id="clearHistory" type="button">Clear questions</button><p class="hint">Only nonrestricted questions are saved here; answers and restricted evidence are not. Reopened questions use current evidence and the selected view. Use fictional demo data only. This is browser history, not an authenticated company account.</p></details>
     </section>
 
     <div class="stack">
-      <section class="card" aria-live="polite">
-        <div class="row" style="justify-content:space-between">
-          <h2 style="margin:0">Answer</h2>
-          <span id="outcome" class="badge neutral">No request yet</span>
-        </div>
-        <p class="hint" style="margin:6px 0 12px">Request ID: <code id="requestId">-</code></p>
-        <div id="answerEmpty" class="empty-state">Ask a question to see a short answer with precise, permitted citations.</div>
-        <div id="claims"></div>
-        <div id="unresolved"></div>
-        <div id="errorBox" class="error" role="alert"></div>
-      </section>
-
       <section class="card">
         <h2>Evidence inspector</h2>
         <p class="hint" id="evidenceHint">Select a citation in the answer to inspect the exact evidence your selected persona may see.</p>
@@ -329,14 +330,16 @@ pre{white-space:pre-wrap;word-break:break-word;background:#f6f8fa;padding:12px;b
   <div class="grid" style="margin-top:16px">
     <details class="card">
       <summary>How this answer was reached</summary>
+      <p class="hint">Request ID: <code id="requestId">-</code></p>
+      <p class="hint" id="snapshotLine">No request yet.</p>
       <pre id="diagnostics">No diagnostics yet.</pre>
     </details>
 
-    <section class="card">
-      <h2>Dashboard</h2>
+    <details class="card">
+      <summary>Demo metrics (this server instance)</summary>
       <p class="hint" id="dashboardScope">Loading metrics for the selected persona...</p>
       <div id="dashboard"></div>
-    </section>
+    </details>
   </div>
 </div>
 
@@ -414,17 +417,53 @@ function outcomeClass(outcome, status) {
   return 'neutral';
 }
 
+const OUTCOME_LABELS = {
+  ANSWERED: 'Answered', ACCESS_REQUIRED: 'Access needed',
+  CLARIFICATION_NEEDED: 'One more detail', NEEDS_REVIEW: 'Needs review',
+  INSUFFICIENT_EVIDENCE: 'Not enough evidence', UNSUPPORTED_REQUEST: 'Outside this demo',
+  UNAVAILABLE: 'Evidence unavailable'
+};
+let pending = null;
+let knownContext = {};
+const HISTORY_KEY = 'incident-desk-demo-questions-v1';
+function readQuestions() {
+  try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]').filter(x => typeof x === 'string').slice(-20); }
+  catch (e) { return []; }
+}
+function saveQuestion(q) {
+  if (/restricted|security note/i.test(q)) return;
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify([...readQuestions(), q].slice(-20))); }
+  catch (e) { /* private mode may disable storage; the conversation still works */ }
+  showRecentQuestions();
+}
+function showRecentQuestions() {
+  const root = $('recentQuestions');
+  root.replaceChildren();
+  for (const question of readQuestions().slice().reverse()) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = question;
+    button.style.display = 'block';
+    button.style.margin = '6px 0';
+    button.addEventListener('click', () => { pending = null; knownContext = {}; $('question').value = question; $('question').focus(); });
+    root.appendChild(button);
+  }
+}
+
 function render(data, status) {
   const claims = data.claims || [];
   $('answerEmpty').style.display = 'none';
-  setBadge((data.outcome || 'ERROR') + ' (HTTP ' + status + ')', outcomeClass(data.outcome, status));
+  setBadge(OUTCOME_LABELS[data.outcome] || 'Could not answer', outcomeClass(data.outcome, status));
   $('requestId').textContent = data.request_id || '-';
   const snap = (data.basis && (data.basis.as_known_at || data.basis.snapshot_at)) || 'n/a';
   const view = (data.basis && data.basis.time_view) ? data.basis.time_view : 'n/a';
-  $('snapshotLine').textContent = 'Snapshot: ' + view + ' / ' + (data.basis && data.basis.as_known_at ? readableUtc(data.basis.as_known_at) : snap);
+  $('snapshotLine').textContent = view === 'latest_available'
+    ? 'Evidence: latest published revision ' + ((data.basis && data.basis.revision_id) || '?')
+    : 'Evidence as known at ' + (data.basis && data.basis.as_known_at ? readableUtc(data.basis.as_known_at) : snap);
 
   const claimsRoot = $('claims');
-  claimsRoot.replaceChildren();
+  const assistant = document.createElement('div');
+  assistant.className = 'chat-message assistant';
   const answer = document.createElement('p');
   answer.className = 'answer-paragraph';
   let evidenceNumber = 0;
@@ -453,25 +492,27 @@ function render(data, status) {
     }
     answer.appendChild(part);
   }
-  claimsRoot.appendChild(answer);
+  if (claims.length) assistant.appendChild(answer);
 
-  const unresolvedRoot = $('unresolved');
-  unresolvedRoot.replaceChildren();
+  const unresolvedRoot = document.createElement('div');
   if ((data.unresolved || []).length) {
     const heading = document.createElement('h3');
     heading.style.fontSize = '13px';
-    heading.textContent = 'Needs clarification';
+    heading.textContent = 'To finish your question:';
     unresolvedRoot.appendChild(heading);
     const list = document.createElement('ul');
     list.style.margin = '4px 0 0';
     list.style.paddingLeft = '18px';
     for (const item of data.unresolved) {
       const li = document.createElement('li');
-      li.textContent = (item.task ? item.task + ': ' : '') + (item.reason || item.status || 'More context is needed.');
+      li.textContent = item.reason || 'Please add the missing detail.';
       list.appendChild(li);
     }
     unresolvedRoot.appendChild(list);
   }
+  assistant.appendChild(unresolvedRoot);
+  claimsRoot.appendChild(assistant);
+  claimsRoot.scrollTop = claimsRoot.scrollHeight;
 
   $('diagnostics').textContent = JSON.stringify({
     request_id: data.request_id,
@@ -483,7 +524,6 @@ function render(data, status) {
 
 function renderError(status, data) {
   $('answerEmpty').style.display = 'none';
-  $('claims').replaceChildren();
   $('unresolved').replaceChildren();
   clearCitation();
   const err = $('errorBox');
@@ -512,7 +552,7 @@ function renderError(status, data) {
     err.appendChild(next);
   }
   if (data && data.request_id) $('requestId').textContent = data.request_id;
-  const label = data && data.outcome ? data.outcome + ' (HTTP ' + status + ')' : (status ? 'ERROR (HTTP ' + status + ')' : 'ERROR');
+  const label = (data && OUTCOME_LABELS[data.outcome]) || 'Request failed';
   setBadge(label, 'bad');
   $('diagnostics').textContent = JSON.stringify({ request_id: data && data.request_id, basis: data && data.basis, diagnostics: data && data.diagnostics, safe_next_step: data && data.safe_next_step }, null, 2);
 }
@@ -647,16 +687,26 @@ async function loadMetrics() {
 
 async function ask() {
   const btn = $('askBtn');
+  const message = $('question').value.trim();
+  if (!message) { $('question').focus(); return; }
+  const pendingAtSend = pending;
+  const activeQuestion = pendingAtSend ? pendingAtSend.question : message;
   btn.disabled = true;
-  btn.textContent = 'Asking...';
-  resetAnswer('Waiting for answer...');
+  btn.textContent = 'Checking evidence...';
+  $('answerEmpty').style.display = 'none';
+  $('errorBox').style.display = 'none';
+  clearCitation();
+  const userMessage = document.createElement('div');
+  userMessage.className = 'chat-message user';
+  userMessage.textContent = message;
+  $('claims').appendChild(userMessage);
+  saveQuestion(message);
+  $('question').value = '';
   const body = {
-    question: $('question').value,
-    service_id: $('service_id').value || null,
-    event_time: $('event_time').value || null,
-    incident_id: $('incident_id').value || null,
-    action_time: $('action_time').value || null,
-    time_view: $('time_view').value || null,
+    question: message,
+    conversation_context: knownContext,
+    pending_question: pendingAtSend ? activeQuestion : null,
+    pending_missing: pendingAtSend ? pendingAtSend.missing : null,
     demo_persona: $('demo_persona').value || null
   };
   try {
@@ -668,23 +718,33 @@ async function ask() {
       return;
     }
     if (!r.ok) renderError(r.status, data);
-    else render(data, r.status);
+    else {
+      knownContext = data.conversation_context || knownContext;
+      const missing = (data.unresolved || []).find(x => x.missing);
+      pending = missing ? {question: activeQuestion, missing: missing.missing} : null;
+      render(data, r.status);
+    }
   } catch (e) {
     if (body.demo_persona === $('demo_persona').value) {
       renderError(0, {error: 'network_error', detail: 'Could not reach /ask. Check that the local server is running.'});
     }
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Send fresh /ask request';
+    btn.textContent = 'Send';
     await loadMetrics();
   }
 }
 
 $('askBtn').addEventListener('click', ask);
+$('newBtn').addEventListener('click', () => { pending = null; knownContext = {}; resetAnswer(); $('question').focus(); });
+$('clearHistory').addEventListener('click', () => { try { localStorage.removeItem(HISTORY_KEY); } catch (e) {} showRecentQuestions(); });
 $('demo_persona').addEventListener('change', () => {
+  pending = null;
+  knownContext = {};
   resetAnswer('Persona changed. The previous answer and evidence were cleared for the selected persona.');
   loadMetrics();
 });
+showRecentQuestions();
 loadMetrics();
 </script></body></html>"""
 

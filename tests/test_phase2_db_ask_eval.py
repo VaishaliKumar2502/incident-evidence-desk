@@ -360,3 +360,44 @@ def test_two_process_ask_sees_published_transfer_and_historical_owner(clean_db):
         assert replay["status"] == "idempotent"
     still_current = separate_api_process(request)
     assert still_current["body"]["claims"][0]["text"].startswith("Team Green owned checkout")
+
+
+def test_question_only_clarification_and_runbook_regression(pg_url, monkeypatch):
+    """The public chat path must work without the old context form."""
+    with connect(pg_url) as setup_conn:
+        base_url = _connection_dsn(setup_conn)
+    api_dsn, revision, _ = _build_eval_scenario(base_url, "canonical_base")
+    monkeypatch.setenv("INCIDENT_DESK_DATABASE_URL", api_dsn)
+    client = TestClient(app)
+
+    question = "What does the timeout runbook recommend?"
+    first = client.post("/ask", json={"question": question, "demo_persona": "on_call_engineer"}).json()
+    assert first["outcome"] == "CLARIFICATION_NEEDED"
+    assert first["unresolved"][0]["missing"] == "service_id"
+    assert first["complete"] is False
+
+    second = client.post("/ask", json={
+        "question": "checkout", "pending_question": question, "pending_missing": "service_id",
+        "conversation_context": first["conversation_context"], "demo_persona": "on_call_engineer",
+    }).json()
+    assert second["outcome"] == "ANSWERED"
+    assert second["basis"]["revision_id"] == revision
+    assert second["claims"][0]["citations"][0]["source_id"] == "RB-CHECKOUT-TIMEOUT"
+
+    mixed = client.post("/ask", json={
+        "question": "What failed at checkout at 2:14 a.m. UTC, who owned it, and may I roll back INC-104 "
+                    "at 3:10 a.m. UTC on 1 March 2026?",
+        "demo_persona": "on_call_engineer",
+    }).json()
+    assert mixed["outcome"] == "ANSWERED"
+    assert mixed["complete"] is True
+    assert {c["claim_type"] for c in mixed["claims"]} == {
+        "impact_scope_observed", "ownership_at_time", "rollback_authorization",
+    }
+    assert all(c["citations"] for c in mixed["claims"])
+
+    no_date = client.post("/ask", json={
+        "question": "Who owned checkout at 02:14?", "demo_persona": "on_call_engineer",
+    }).json()
+    assert no_date["outcome"] == "CLARIFICATION_NEEDED"
+    assert no_date["complete"] is False

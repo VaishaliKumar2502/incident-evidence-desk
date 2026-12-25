@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from fastapi.testclient import TestClient
 
 from incident_desk.api import app
-from incident_desk.db.ask import DBTask, _access_gate, _approval_claim, _current_contact_claim
+from incident_desk.db.ask import DBTask, _access_gate, _approval_claim, _current_contact_claim, _interpret_db_question, _needs_db_clarification
 from incident_desk.domain import AskRequest, EvidenceRecord, Outcome, Span
 from incident_desk.presentation import readable_utc_12h
 
@@ -11,6 +11,23 @@ from incident_desk.presentation import readable_utc_12h
 def test_readable_incident_clock_distinguishes_midnight_and_noon() -> None:
     assert readable_utc_12h(datetime(2026, 3, 1, 0, 14, tzinfo=timezone.utc)).startswith("12:14 a.m. UTC")
     assert readable_utc_12h(datetime(2026, 3, 1, 12, 14, tzinfo=timezone.utc)).startswith("12:14 p.m. UTC")
+
+
+def test_runbook_recommendation_is_routed_and_missing_service_is_clarified() -> None:
+    question = "What does the checkout timeout runbook recommend?"
+    req = AskRequest(question=question, service_id="checkout")
+    tasks = _interpret_db_question(req)
+    assert [task.name for task in tasks] == ["runbook_procedure"]
+    assert _needs_db_clarification(req, tasks[0]) is None
+
+    missing = AskRequest(question=question)
+    clarification = _needs_db_clarification(missing, _interpret_db_question(missing)[0])
+    assert clarification is not None
+    assert clarification.status == Outcome.CLARIFICATION_NEEDED
+    assert clarification.basis["missing"] == "service_id"
+    assert [task.name for task in _interpret_db_question(AskRequest(
+        question="Does the checkout timeout runbook approve rollback for INC-104?", service_id="checkout"
+    ))] == ["runbook_authority"]
 
 
 def _source(source_id: str, rule: str) -> EvidenceRecord:

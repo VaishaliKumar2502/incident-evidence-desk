@@ -431,7 +431,9 @@ def _interpret_db_question(req: AskRequest) -> list[DBTask]:
     )
     if "replace historical ownership" in q or "by itself prove" in q:
         asks_contact = False
-    asks_runbook = any(k in q for k in ("first diagnostic steps", "start investigating", "runbook diagnostics", "where should i start", "diagnostic procedure"))
+    asks_runbook = any(k in q for k in ("first diagnostic steps", "start investigating", "runbook diagnostics", "where should i start", "diagnostic procedure")) or (
+        "runbook" in q and any(k in q for k in ("recommend", "guidance", "suggest", "diagnos", "procedure", "steps"))
+    )
     asks_approval = ("rollback" in q or "roll back" in q) and any(
         k in q
         for k in ("may i", "can i", "approved", "authorize", "authorised", "authorization", "permission", "approval")
@@ -729,7 +731,10 @@ def _runbook_task_claim(req: AskRequest, records: list[EvidenceRecord], task: DB
         [diag_cite],
         {},
         {"runbook_title": (rec.metadata.get("manifest_json") or {}).get("title") or "Checkout Timeout Runbook", "note": "procedure_only_not_approval"},
-        display_text=text,
+        display_text=(
+            "The checkout timeout runbook recommends checking checkout errors and upstream "
+            "dependency latency, capturing request IDs, and comparing them with the alert window."
+        ),
     )]
 
 
@@ -1036,7 +1041,13 @@ def handle_db_request(req: AskRequest, *, conn: Connection, revision_id: int | N
     claims: list[Claim] = []
     unresolved: list[dict[str, Any]] = []
     for task in tasks:
-        clarification = _needs_db_clarification(req, task)
+        if task.name == "approval" and not req.action_time and any(
+            other.name in {"ownership", "alerts"} for other in tasks
+        ):
+            clarification = Claim("approval_status", Outcome.CLARIFICATION_NEEDED,
+                                  "At what time should I check the rollback approval?", [], {}, {"missing": "action_time"})
+        else:
+            clarification = _needs_db_clarification(req, task)
         if clarification is not None:
             unresolved.append({"task": task.name, "status": clarification.status.value, "reason": clarification.text, "missing": clarification.basis.get("missing")})
             continue
