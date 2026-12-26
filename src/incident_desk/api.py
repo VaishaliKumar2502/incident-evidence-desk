@@ -17,7 +17,14 @@ from .db import conversations as conv_store
 from .db.ask import RevisionUnavailableError, db_access_decision, db_normalize_persona, handle_db_request as handle_db_ask
 from .db.postgres import connect as db_connect
 from .domain import AskRequest, Outcome, parse_utc
-from .question_context import infer_context
+from .question_context import (
+    clarification_for_missing,
+    infer_context,
+    is_latest_accept,
+    is_latest_decline,
+    is_repeat_without_time,
+    is_unknown_reply,
+)
 from .router import handle_request
 from .telemetry import new_request_id, telemetry
 
@@ -54,6 +61,22 @@ OFFSETLESS_ISO = re.compile(
 def _offsetless_timestamp(question: str) -> str | None:
     match = OFFSETLESS_ISO.search(question or "")
     return match.group() if match else None
+
+
+PUBLIC_CUTOFF_SENTINEL = "9999-12-31T23:59:59Z"
+
+
+def _strip_public_cutoff(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            k: None if v == PUBLIC_CUTOFF_SENTINEL and k in {"as_known_at", "snapshot_at", "effective_to", "event_time", "action_time"} else _strip_public_cutoff(v)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_strip_public_cutoff(v) for v in value]
+    if isinstance(value, str):
+        return None if value == PUBLIC_CUTOFF_SENTINEL else value
+    return value
 
 
 class QuotaExhaustedError(RuntimeError):
@@ -238,6 +261,78 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
     prior_context = conversation["context"] if conversation is not None else body.conversation_context
     pending_question = (conversation["pending_question"] if conversation is not None else None) or body.pending_question
     pending_missing = (conversation["pending_missing"] if conversation is not None else None) or body.pending_missing
+    unknown_reply = bool(pending_question and pending_missing and (
+        is_unknown_reply(body.question)
+        or is_repeat_without_time(body.question, pending_question, pending_missing)
+        or (pending_missing in {"event_time", "action_time"} and is_latest_decline(body.question))
+    ))
+    latest_requested = bool(pending_question and pending_missing in {"event_time", "action_time"} and is_latest_accept(body.question))
+
+    if unknown_reply:
+        detail = clarification_for_missing(pending_missing, (prior_context or {}).get("service_id") or body.service_id or body.service)
+        if pending_missing == "event_time":
+            next_step = (
+                "No problem. I can check the latest published ownership record instead. "
+                "This will tell you the latest owner recorded in the evidence, rather than the owner at an unknown historical time. "
+                "Would you like me to do that? Reply with \"check the latest record\", or provide the UTC date and time if you prefer the historical answer."
+            )
+        elif pending_missing == "action_time":
+            next_step = (
+                "No problem. Reply with \"check the latest record\" to use the latest published approval record, "
+                "or provide the UTC action time if you need the state at a specific moment."
+            )
+        else:
+            next_step = "Please provide the missing detail, or start a new question."
+        payload = {
+            "outcome": "CLARIFICATION_NEEDED",
+            "complete": False,
+            "claims": [{
+                "claim_type": "clarification",
+                "status": "CLARIFICATION_NEEDED",
+                "text": detail,
+                "display_text": detail,
+                "citations": [],
+                "relevant_times": {},
+                "basis": {"missing": pending_missing},
+            }],
+            "unresolved": [{"task": "clarification", "status": "CLARIFICATION_NEEDED", "reason": detail, "missing": pending_missing}],
+            "basis": {"question_kind": ["clarification"], "demo_persona_simulated": True},
+            "safe_next_step": next_step,
+            "request_id": request_id,
+            "diagnostics": {"request_id": request_id, "duration_ms": int((perf_counter() - started) * 1000), "stages": [], "visibility_note": "Diagnostics are synthetic/access-filtered; raw question text is not logged."},
+            "conversation_context": {
+                key: value for key, value in (
+                    ("service_id", (prior_context or {}).get("service_id") or body.service_id or body.service),
+                    ("incident_id", (prior_context or {}).get("incident_id") or body.incident_id),
+                ) if value
+            },
+        }
+        # Persist the turn so the same conversation stays pending.
+        if conversation is not None and conv_id and token_hash and conv_db_url:
+            try:
+                with db_connect(conv_db_url) as conn:
+                    with conn.transaction():
+                        updated = conv_store.append_turn(
+                            conn, conv_id, token_hash,
+                            persona=demo_persona,
+                            user_content=body.question,
+                            assistant_content=detail + "\n\n" + next_step,
+                            citations=[],
+                            claims=payload["claims"],
+                            outcome="CLARIFICATION_NEEDED",
+                            complete=False,
+                            basis=payload["basis"],
+                            context=dict(prior_context or {}),
+                            pending_question=pending_question,
+                            pending_missing=pending_missing,
+                        )
+                if updated is not None:
+                    payload["conversation"] = updated
+            except psycopg.Error:
+                payload["conversation_warning"] = "Conversation could not be saved; retry if you need to reopen it later."
+        payload["conversation_id"] = conv_id
+        return JSONResponse(status_code=200, content=payload)
+
     inferred = infer_context(body.question, prior_context,
                              pending_question=pending_question, pending_missing=pending_missing)
     service_id = body.service_id or body.service or inferred.get("service_id")
@@ -246,6 +341,11 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
     incident_id = body.incident_id or inferred.get("incident_id")
     as_known_at_utc = body.as_known_at_utc or inferred.get("as_known_at_utc")
     action = body.action or body.proposed_action
+    if latest_requested and pending_question:
+        # Continue original question with latest-available view; do not invent a fake historical time.
+        event_time = None
+        action_time = None
+        as_known_at_utc = None
 
     offsetless = _offsetless_timestamp(body.question)
     if offsetless and not pending_question:
@@ -284,7 +384,7 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
         service_id=service_id,
         event_time=event_time,
         action_time=action_time,
-        time_view=body.time_view or ("as_known_at_T" if as_known_at_utc else None),
+        time_view=body.time_view or ("as_known_at_T" if as_known_at_utc else ("latest_available" if latest_requested else None)),
         demo_persona=demo_persona,
         action=action,
         as_known_at_utc=as_known_at_utc,
@@ -341,6 +441,7 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
     status = 503 if resp.outcome == Outcome.UNAVAILABLE else 200
     duration_ms = int((perf_counter() - started) * 1000)
     payload = resp.to_dict()
+    payload = _strip_public_cutoff(payload)
     payload["conversation_context"] = {
         key: value for key, value in (("service_id", service_id), ("incident_id", incident_id)) if value
     }
@@ -382,6 +483,8 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
         if not pieces:
             pieces = [u.get("reason") or "" for u in payload.get("unresolved", [])]
         assistant_content = "\n\n".join(p for p in pieces if p) or payload.get("safe_next_step", "")
+        if not payload.get("complete") and payload.get("safe_next_step"):
+            assistant_content = (assistant_content + "\n\n" + payload["safe_next_step"]).strip()
         seen_cites: set[str] = set()
         stored_citations: list[dict[str, Any]] = []
         for c in payload["claims"]:
@@ -399,6 +502,7 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
                         user_content=body.question,
                         assistant_content=assistant_content,
                         citations=stored_citations,
+                        claims=payload.get("claims", []),
                         outcome=resp.outcome.value,
                         complete=bool(payload.get("complete")),
                         basis=payload.get("basis", {}),
@@ -645,6 +749,27 @@ let activeConversationId = null;
 let activePersona = $('demo_persona').value;
 const SESSION_KEY = 'incident-desk-demo-session-v1';
 const LEGACY_HISTORY_KEY = 'incident-desk-demo-questions-v1';
+const ACTIVE_KEY = 'incident-desk-demo-active-v1';
+
+function rememberedActive(token) {
+  try {
+    const raw = localStorage.getItem(ACTIVE_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw);
+    return saved && saved.token === token ? saved : null;
+  } catch (e) { return null; }
+}
+
+function rememberActiveConversation(conversationId, persona) {
+  try {
+    const token = sessionToken();
+    if (!token || !conversationId) {
+      localStorage.removeItem(ACTIVE_KEY);
+      return;
+    }
+    localStorage.setItem(ACTIVE_KEY, JSON.stringify({token, conversation_id: conversationId, persona, saved_at: new Date().toISOString()}));
+  } catch (e) {}
+}
 
 function sessionToken() {
   try {
@@ -679,6 +804,48 @@ function citationButton(label, cit, number) {
   return btn;
 }
 
+function renderClaimsInto(container, claims, fallbackContent, fallbackCitations) {
+  let evidenceNumber = 0;
+  const claimList = Array.isArray(claims) ? claims : [];
+  if (claimList.length) {
+    const answer = document.createElement('p');
+    answer.className = 'answer-paragraph';
+    for (const c of claimList) {
+      const part = document.createElement('span');
+      part.className = 'claim-part';
+      const sentence = document.createElement('span');
+      sentence.textContent = c.display_text || c.text || '';
+      part.appendChild(sentence);
+      const citations = c.citations || [];
+      for (const cit of citations) {
+        evidenceNumber += 1;
+        const label = cit.source_id + '@' + cit.version_id + '#' + cit.span_id;
+        const btn = citationButton(label, cit, evidenceNumber);
+        if (btn) part.appendChild(btn);
+      }
+      answer.appendChild(part);
+    }
+    container.appendChild(answer);
+  } else if (fallbackContent) {
+    const p = document.createElement('p');
+    p.className = 'answer-paragraph';
+    p.textContent = fallbackContent;
+    container.appendChild(p);
+    const cites = Array.isArray(fallbackCitations) ? fallbackCitations : [];
+    if (cites.length) {
+      const row = document.createElement('div');
+      row.className = 'stored-citations';
+      cites.forEach((cit, i) => {
+        const label = cit.source_id + '@' + cit.version_id + '#' + cit.span_id;
+        const btn = citationButton(label, cit, i + 1);
+        if (btn) row.appendChild(btn);
+      });
+      container.appendChild(row);
+    }
+  }
+  return evidenceNumber;
+}
+
 function showConversations(items) {
   const root = $('conversationList');
   root.replaceChildren();
@@ -709,21 +876,29 @@ function showConversations(items) {
 
 async function refreshConversationList() {
   if (!sessionToken()) return;
+  const persona = currentPersona();
+  const gen = generation;
   try {
-    const r = await fetch('/conversations?persona=' + encodeURIComponent(currentPersona()), {headers: sessionHeaders()});
+    const r = await fetch('/conversations?persona=' + encodeURIComponent(persona), {headers: sessionHeaders()});
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const data = await r.json();
+    if (gen !== generation || persona !== currentPersona()) return;
     showConversations(data.conversations || []);
   } catch (e) {
-    $('conversationStatus').textContent = 'Saved conversations are unavailable right now.';
-    $('conversationList').replaceChildren();
+    if (gen === generation && persona === currentPersona()) {
+      $('conversationStatus').textContent = 'Saved conversations are unavailable right now.';
+      $('conversationList').replaceChildren();
+    }
   }
 }
 
+let conversationCreatePromise = null;
 async function startNewConversation(message) {
+  if (conversationCreatePromise) return conversationCreatePromise;
   const persona = currentPersona();
   const gen = generation;
   if (!sessionToken()) return;
+  conversationCreatePromise = (async () => {
   try {
     const r = await fetch('/conversations', {
       method: 'POST',
@@ -735,14 +910,18 @@ async function startNewConversation(message) {
     if (gen !== generation || persona !== currentPersona()) return;
     activeConversationId = data.conversation_id;
     activePersona = persona;
+    rememberActiveConversation(activeConversationId, persona);
     if (message) $('answerEmpty').textContent = message;
     await refreshConversationList();
   } catch (e) {
     if (gen === generation) {
       activeConversationId = null;
+      rememberActiveConversation(null, persona);
       $('conversationStatus').textContent = 'Conversation saving is unavailable; questions still work without saved history.';
     }
   }
+  })();
+  try { return await conversationCreatePromise; } finally { conversationCreatePromise = null; }
 }
 
 function renderStoredMessages(conversation) {
@@ -754,21 +933,7 @@ function renderStoredMessages(conversation) {
     if (msg.role === 'user') {
       bubble.textContent = msg.content;
     } else {
-      const p = document.createElement('p');
-      p.className = 'answer-paragraph';
-      p.textContent = msg.content;
-      bubble.appendChild(p);
-      const cites = msg.citations || [];
-      if (cites.length) {
-        const row = document.createElement('div');
-        row.className = 'stored-citations';
-        cites.forEach((cit, i) => {
-          const label = cit.source_id + '@' + cit.version_id + '#' + cit.span_id;
-          const btn = citationButton(label, cit, i + 1);
-          if (btn) row.appendChild(btn);
-        });
-        bubble.appendChild(row);
-      }
+      renderClaimsInto(bubble, msg.claims, msg.content, msg.citations);
       const note = document.createElement('div');
       note.className = 'hint';
       note.textContent = msg.complete ? 'Complete answer · ' : 'Incomplete or needs clarification · ';
@@ -803,6 +968,7 @@ async function reopenConversation(conversationId) {
     if (gen !== generation || persona !== currentPersona()) return;
     activeConversationId = conversation.conversation_id;
     activePersona = persona;
+    rememberActiveConversation(activeConversationId, persona);
     renderStoredMessages(conversation);
     await refreshConversationList();
   } catch (e) {
@@ -815,38 +981,18 @@ function render(data, status) {
   $('answerEmpty').style.display = 'none';
   setBadge(OUTCOME_LABELS[data.outcome] || 'Could not answer', outcomeClass(data.outcome, status));
   $('requestId').textContent = data.request_id || '-';
-  const snap = (data.basis && (data.basis.as_known_at || data.basis.snapshot_at)) || 'n/a';
-  const view = (data.basis && data.basis.time_view) ? data.basis.time_view : 'n/a';
+  const basis = data.basis || {};
+  const view = basis.time_view;
   $('snapshotLine').textContent = view === 'latest_available'
-    ? 'Evidence: latest published revision ' + ((data.basis && data.basis.revision_id) || '?')
-    : 'Evidence as known at ' + (data.basis && data.basis.as_known_at ? readableUtc(data.basis.as_known_at) : snap);
+    ? 'Evidence: latest published revision ' + (basis.revision_id || '?')
+    : (basis.as_known_at
+      ? 'Evidence as known at ' + readableUtc(basis.as_known_at)
+      : 'Evidence: latest published revision ' + (basis.revision_id || '?'));
 
   const claimsRoot = $('claims');
   const assistant = document.createElement('div');
   assistant.className = 'chat-message assistant';
-  const answer = document.createElement('p');
-  answer.className = 'answer-paragraph';
-  let evidenceNumber = 0;
-  for (const c of claims) {
-    const part = document.createElement('span');
-    part.className = 'claim-part';
-
-    const sentence = document.createElement('span');
-    sentence.textContent = c.display_text || c.text || '';
-    part.appendChild(sentence);
-
-    const citations = c.citations || [];
-    if (citations.length) {
-      for (const cit of citations) {
-        evidenceNumber += 1;
-        const label = cit.source_id + '@' + cit.version_id + '#' + cit.span_id;
-        const btn = citationButton(label, cit, evidenceNumber);
-        if (btn) part.appendChild(btn);
-      }
-    }
-    answer.appendChild(part);
-  }
-  if (claims.length) assistant.appendChild(answer);
+  renderClaimsInto(assistant, claims, '', []);
 
   if (!data.complete && (data.outcome !== 'ANSWERED' || (data.unresolved || []).length)) {
     const note = document.createElement('div');
@@ -854,6 +1000,12 @@ function render(data, status) {
     note.textContent = (data.unresolved || []).length
       ? 'One more detail is needed before I can answer completely.'
       : 'The permitted evidence does not establish every part of this question.';
+    assistant.appendChild(note);
+  }
+  if (data.safe_next_step && !data.complete) {
+    const note = document.createElement('div');
+    note.className = 'completeness-note';
+    note.textContent = data.safe_next_step;
     assistant.appendChild(note);
   }
   if (data.conversation_warning) {
@@ -885,7 +1037,7 @@ function render(data, status) {
 
   $('diagnostics').textContent = JSON.stringify({
     request_id: data.request_id,
-    basis: data.basis,
+    basis: basis,
     diagnostics: data.diagnostics,
     safe_next_step: data.safe_next_step
   }, null, 2);
@@ -1140,12 +1292,15 @@ $('question').addEventListener('keydown', (event) => {
 });
 $('newBtn').addEventListener('click', () => {
   invalidateConversation();
+  rememberActiveConversation(null, currentPersona());
+  activeConversationId = null;
   resetAnswer();
   startNewConversation();
   $('question').focus();
 });
 $('demo_persona').addEventListener('change', () => {
   invalidateConversation();
+  rememberActiveConversation(null, currentPersona());
   activeConversationId = null;
   activePersona = currentPersona();
   resetAnswer('View changed. The previous answer, metadata and evidence were cleared for the selected persona.');
@@ -1153,8 +1308,30 @@ $('demo_persona').addEventListener('change', () => {
   startNewConversation('View changed. Ask a question for the selected persona.');
   refreshConversationList();
 });
-startNewConversation();
-refreshConversationList();
+
+async function initConversation() {
+  const token = sessionToken();
+  if (!token) return;
+  const persona = currentPersona();
+  const gen = generation;
+  try {
+    const r = await fetch('/conversations?persona=' + encodeURIComponent(persona), {headers: sessionHeaders()});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    if (gen !== generation || persona !== currentPersona()) return;
+    const items = data.conversations || [];
+    const saved = rememberedActive(token);
+    const target = items.find(i => saved && i.conversation_id === saved.conversation_id && (!saved.persona || saved.persona === persona)) || items[0];
+    if (target) {
+      await reopenConversation(target.conversation_id);
+    } else {
+      await startNewConversation();
+    }
+  } catch (e) {
+    if (gen === generation && persona === currentPersona()) await startNewConversation();
+  }
+}
+initConversation();
 loadMetrics();
 </script></body></html>"""
 

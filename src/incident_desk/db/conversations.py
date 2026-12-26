@@ -50,12 +50,14 @@ def validate_conversation_id(value: str | None) -> str:
 
 
 def _message_dict(row: dict[str, Any]) -> dict[str, Any]:
+    claims = row.get("claims_json") or []
     return {
         "message_id": int(row["message_id"]),
         "seq": int(row["seq"]),
         "role": row["role"],
         "content": row["content"],
         "citations": row["citations_json"] or [],
+        "claims": claims,
         "outcome": row["outcome"],
         "complete": row["complete"],
         "basis": row["basis_json"] or {},
@@ -156,6 +158,7 @@ def append_turn(
     user_content: str,
     assistant_content: str,
     citations: list[dict[str, Any]],
+    claims: list[dict[str, Any]] | None = None,
     outcome: str,
     complete: bool,
     basis: dict[str, Any],
@@ -173,15 +176,15 @@ def append_turn(
     next_seq = max((m["seq"] for m in messages), default=0) + 1
     conn.execute(
         """
-        INSERT INTO demo_messages(conversation_id, session_token_hash, seq, role, content, citations_json, outcome, complete, basis_json)
-        VALUES (%s, %s, %s, 'user', %s, '[]'::jsonb, NULL, NULL, '{}'::jsonb)
+        INSERT INTO demo_messages(conversation_id, session_token_hash, seq, role, content, citations_json, outcome, complete, basis_json, claims_json)
+        VALUES (%s, %s, %s, 'user', %s, '[]'::jsonb, NULL, NULL, '{}'::jsonb, '[]'::jsonb)
         """,
         (conversation_id, owner_hash, next_seq, user_content[:1500]),
     )
     conn.execute(
         """
-        INSERT INTO demo_messages(conversation_id, session_token_hash, seq, role, content, citations_json, outcome, complete, basis_json)
-        VALUES (%s, %s, %s, 'assistant', %s, %s::jsonb, %s, %s, %s::jsonb)
+        INSERT INTO demo_messages(conversation_id, session_token_hash, seq, role, content, citations_json, outcome, complete, basis_json, claims_json)
+        VALUES (%s, %s, %s, 'assistant', %s, %s::jsonb, %s, %s, %s::jsonb, %s::jsonb)
         """,
         (
             conversation_id,
@@ -192,6 +195,7 @@ def append_turn(
             outcome,
             complete,
             json.dumps(basis, sort_keys=True),
+            json.dumps(claims or [], sort_keys=True),
         ),
     )
     conn.execute(

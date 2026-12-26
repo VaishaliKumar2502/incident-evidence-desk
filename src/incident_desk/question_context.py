@@ -53,6 +53,45 @@ def _times(text: str) -> list[str]:
     return [value for _, value in sorted(found)]
 
 
+UNKNOWN_REPLY = re.compile(
+    r"\b(i\s+don'?t\s+know|dont\s+know|do\s+not\s+know|i'?m\s+not\s+sure|not\s+sure|"
+    r"i\s+don'?t\s+have\s+(that|this|it|the\s+information)|dont\s+have\s+(that|this|it|the\s+information)|"
+    r"no\s+idea|unknown|can\s+you\s+check(\s+it)?|you\s+check|please\s+check)\b", re.I)
+LATEST_ACCEPT = re.compile(
+    r"\b(yes\b|yeah\b|yep\b|sure\b|ok\b|okay\b|please do|go ahead|check( the)? latest|latest( record| owner| available)?|use latest)\b", re.I)
+LATEST_DECLINE = re.compile(r"\b(no\b|nope\b|not now\b|i'?ll provide|i will provide|let me provide)\b", re.I)
+
+
+def is_unknown_reply(question: str) -> bool:
+    text = (question or "").strip()
+    return bool(text and UNKNOWN_REPLY.search(text))
+
+
+def is_latest_accept(question: str) -> bool:
+    text = (question or "").strip()
+    return bool(text and LATEST_ACCEPT.search(text) and not _times(text))
+
+
+def is_latest_decline(question: str) -> bool:
+    text = (question or "").strip()
+    return bool(text and LATEST_DECLINE.search(text) and not _times(text))
+
+
+def is_repeat_without_time(question: str, pending_question: str | None, pending_missing: str | None) -> bool:
+    if not pending_question or pending_missing not in {"event_time", "action_time"}:
+        return False
+    text = (question or "").strip().lower()
+    pending = pending_question.strip().lower()
+    if not text:
+        return False
+    if _times(question):
+        return False
+    if text == pending:
+        return True
+    # Same question restated without providing a time.
+    return text.rstrip("?.! ") == pending.rstrip("?.! ")
+
+
 def infer_context(question: str, prior: dict[str, str] | None = None, *,
                   pending_question: str | None = None, pending_missing: str | None = None) -> dict[str, str]:
     """Return user-supplied context; only service and incident carry to a new question."""
@@ -103,3 +142,21 @@ def infer_context(question: str, prior: dict[str, str] | None = None, *,
         context.pop("event_time", None)
         context.pop("action_time", None)
     return context
+
+def clarification_for_missing(missing: str | None, service_id: str | None) -> str:
+    service = (service_id or "that service").strip().lower()
+    if missing == "event_time":
+        return (
+            f"{service.capitalize()} ownership can change over time, so I need the UTC date and time you mean. "
+            "You can either provide the incident date and time in UTC, or ask for the latest owner in the published registry instead."
+        )
+    if missing == "action_time":
+        return (
+            "Approval state can change over time, so I need the UTC action time you mean. "
+            "Provide the date and time in UTC, or ask for the latest published approval record instead."
+        )
+    if missing == "service_id":
+        return "Which service do you mean? Please name the service."
+    if missing == "incident_id":
+        return "Which incident ID should I check?"
+    return "I need one more detail before I can answer."

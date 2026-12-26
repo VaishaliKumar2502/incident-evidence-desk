@@ -463,9 +463,18 @@ def _needs_db_clarification(req: AskRequest, task: DBTask) -> Claim | None:
         if not req.service_id:
             return Claim(task.name, Outcome.CLARIFICATION_NEEDED, "Which service do you mean?", [], {}, {"missing": "service_id"})
         if not req.event_time:
-            if task.name == "ownership" and ("current owner" in q or "who owns" in q):
+            if req.time_view == "latest_available":
                 return None
-            return Claim(task.name, Outcome.CLARIFICATION_NEEDED, "What was the incident date and event time in UTC?", [], {}, {"missing": "event_time"})
+            if task.name == "ownership" and ("current owner" in q or "who owns" in q or "latest owner" in q):
+                return None
+            return Claim(
+                task.name,
+                Outcome.CLARIFICATION_NEEDED,
+                "Checkout ownership can change over time. What was the incident date and event time in UTC? If you do not know, I can check the latest owner in the published registry instead.",
+                [],
+                {},
+                {"missing": "event_time", "needs_time_reason": "ownership_time_sensitive"},
+            )
         try:
             parse_utc(req.event_time)
         except Exception as e:
@@ -502,14 +511,26 @@ def _roster_citations(req: AskRequest, records: list[EvidenceRecord], cutoff_dt:
     return _dedupe_citations(out)
 
 
+def _public_times(req: AskRequest, *, event_time: datetime | None = None, as_known_at: str | None = None) -> dict[str, str]:
+    times: dict[str, str] = {}
+    if event_time is not None:
+        times["event_time"] = fmt_utc(event_time)
+    if as_known_at and as_known_at != LATEST_CUTOFF:
+        times["as_known_at"] = as_known_at
+    # Never expose internal latest-available sentinel as a real timestamp.
+    if req.as_known_at_utc and as_known_at != LATEST_CUTOFF:
+        times["as_known_at"] = as_known_at or fmt_utc(parse_utc(req.as_known_at_utc))
+    return times
+
+
 def _ownership_claim(req: AskRequest, records: list[EvidenceRecord], cutoff: str) -> list[Claim]:
     service = req.service_id or ""
     q = (req.question or "").lower()
     cutoff_dt = parse_utc(cutoff)
     current_state = not req.event_time
     reference_dt = cutoff_dt if current_state else parse_utc(req.event_time)
-    event_str = fmt_utc(reference_dt)
-    times = {"event_time": event_str, "as_known_at": cutoff}
+    event_str = "the latest published registry state" if current_state else fmt_utc(reference_dt)
+    times = _public_times(req, event_time=None if current_state else reference_dt, as_known_at=None if cutoff == LATEST_CUTOFF else cutoff)
     relevant = [r for r in records if r.source_kind == "ownership_registry" and r.service_id == service]
     gate, readable = _access_gate(
         req.demo_persona,
@@ -545,7 +566,7 @@ def _ownership_claim(req: AskRequest, records: list[EvidenceRecord], cutoff: str
             text = "No. Evidence published after the as-known cutoff cannot establish ownership at 03:02:00Z. The unpublished future version must not be cited or displayed."
         else:
             text = f"No authoritative ownership registry record is available for {service} at {event_str}; cannot guess from notes."
-        return [Claim("ownership_at_time", Outcome.INSUFFICIENT_EVIDENCE, text, [], times, {"as_known_at": cutoff})]
+        return [Claim("ownership_at_time", Outcome.INSUFFICIENT_EVIDENCE, text, [], times, {"as_known_at": cutoff if cutoff != LATEST_CUTOFF else "latest_available"})]
 
     owners = {row["owner_team"] for _, row in active}
     if len(owners) > 1:
@@ -561,7 +582,7 @@ def _ownership_claim(req: AskRequest, records: list[EvidenceRecord], cutoff: str
             text,
             cites,
             times,
-            {"as_known_at": cutoff, "conflict": True},
+            {"as_known_at": cutoff if cutoff != LATEST_CUTOFF else "latest_available", "conflict": True},
             display_text=text,
         )]
 
@@ -571,12 +592,17 @@ def _ownership_claim(req: AskRequest, records: list[EvidenceRecord], cutoff: str
     text = f"{owner} owned {service} at {event_str}."
     display_text = f"{owner} owned {service} at {readable_utc_12h(reference_dt)}."
 
-    if "current owner" in q and current_state:
-        text = f"{owner} is the current owner of {service} (latest authoritative record)."
-        display_text = text
-    elif current_state and not req.event_time:
-        text = f"{cap_first(service)} owner is {owner} (current authoritative registry record)."
-        display_text = text
+    if current_state and not req.event_time:
+        effective = _norm_dt(row.get("effective_from_utc"))
+        effective_phrase = f" (effective from {readable_utc_12h(effective)})" if effective else ""
+        display_text = (
+            f"{owner} is the latest recorded owner of {service} in the published registry{effective_phrase}. "
+            "This is the latest recorded evidence, not an independently verified real-world organizational fact."
+        )
+        if "current owner" in q:
+            text = f"{owner} is the current owner of {service} (latest authoritative record)."
+        else:
+            text = f"{cap_first(service)} owner is {owner} (current authoritative registry record)."
     elif "handover" in q:
         text = f"{owner} owned {service} after 2026-03-01T03:00:00Z handover."
         display_text = text
@@ -618,7 +644,7 @@ def _ownership_claim(req: AskRequest, records: list[EvidenceRecord], cutoff: str
         text,
         _dedupe_citations(cites),
         times,
-        {"as_known_at": cutoff, "recorded_at": row["recorded_at_utc"], "effective_from": row.get("effective_from_utc"), "effective_to": row.get("effective_to_utc")},
+        {"as_known_at": None if cutoff == LATEST_CUTOFF else cutoff, "recorded_at": row["recorded_at_utc"], "effective_from": row.get("effective_from_utc"), "effective_to": row.get("effective_to_utc")},
         display_text=display_text,
     )]
 
@@ -856,14 +882,14 @@ def _current_contact_claim(req: AskRequest, records: list[EvidenceRecord], cutof
                 candidates.append((rec, row))
     if not candidates:
         text = f"The current {service} contact cannot be confirmed from a published roster at {_short_hm(cutoff_dt)}."
-        return [Claim("current_contact", Outcome.INSUFFICIENT_EVIDENCE, text, [], {}, {"as_known_at": cutoff}, display_text=text)]
+        return [Claim("current_contact", Outcome.INSUFFICIENT_EVIDENCE, text, [], {}, {"as_known_at": None if cutoff == LATEST_CUTOFF else cutoff}, display_text=text)]
     contacts = {(row["primary_contact"], row["owner_team"]) for _, row in candidates}
     if len(contacts) > 1:
         text = f"Conflicting published roster entries cover {service} at {_short_hm(cutoff_dt)}; verify the paging contact with incident command."
         return [Claim(
             "current_contact", Outcome.NEEDS_REVIEW, text,
             _dedupe_citations([_citation(rec, "contact_row") for rec, _ in candidates]),
-            {}, {"as_known_at": cutoff, "conflict": True}, display_text=text,
+            {}, {"as_known_at": None if cutoff == LATEST_CUTOFF else cutoff, "conflict": True}, display_text=text,
         )]
     rec, row = sorted(candidates, key=lambda x: (parse_utc(x[1]["recorded_at_utc"]), x[0].version_id))[-1]
     cite = _citation(rec, "contact_row")
@@ -885,7 +911,7 @@ def _current_contact_claim(req: AskRequest, records: list[EvidenceRecord], cutof
         text,
         [cite] if cite else [],
         {},
-        {"as_known_at": cutoff, "recorded_at": row["recorded_at_utc"]},
+        {"as_known_at": None if cutoff == LATEST_CUTOFF else cutoff, "recorded_at": row["recorded_at_utc"]},
         display_text=text,
     )]
 
@@ -1101,7 +1127,7 @@ def handle_db_request(req: AskRequest, *, conn: Connection, revision_id: int | N
         "time_view": req.normalized_time_view().value,
         "as_known_at": cutoff if cutoff != LATEST_CUTOFF else None,
         "as_known_at_utc": cutoff if cutoff != LATEST_CUTOFF else None,
-        "snapshot_at": cutoff,
+        "snapshot_at": None if cutoff == LATEST_CUTOFF else cutoff,
         "question_kind": [t.name for t in tasks],
         "demo_persona_simulated": True,
     }
@@ -1111,7 +1137,19 @@ def handle_db_request(req: AskRequest, *, conn: Connection, revision_id: int | N
     if any(c.status == Outcome.ACCESS_REQUIRED for c in claims):
         safe_next = "Request access/verification through the incident commander; do not act on hidden content."
     if unresolved or any(c.status == Outcome.CLARIFICATION_NEEDED for c in claims):
-        safe_next = "Provide the missing context (service/incident/time/action) so the assistant can use the right evidence."
+        missing = {u.get("missing") for u in unresolved}
+        if missing & {"event_time"}:
+            safe_next = (
+                "Provide the UTC date and time you care about, or reply with \"check the latest record\" "
+                "and I will use the latest owner in the published registry for the original question."
+            )
+        elif missing & {"action_time"}:
+            safe_next = (
+                "Provide the UTC action time you care about, or reply with \"check the latest record\" "
+                "to use the latest published approval record for the original question."
+            )
+        else:
+            safe_next = "Provide the missing context (service/incident/time/action) so the assistant can use the right evidence."
     if any(c.claim_type == "current_contact" and c.status != Outcome.ANSWERED for c in claims):
         safe_next = "Use only cited evidence and treat missing contact/dependency/approval parts as unresolved; do not guess."
 

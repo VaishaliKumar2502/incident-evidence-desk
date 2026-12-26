@@ -310,3 +310,140 @@ def test_conversation_persistence_isolation_and_error_recovery(client):
     assert invalid.status_code == 422
     assert len(client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=h_a).json()["messages"]) == 2
     assert client.post("/conversations", headers={"X-Demo-Session": "short"}, json={"persona": "public"}).status_code == 404
+
+
+def test_ux_clarification_explains_time_and_supports_latest_or_later_time(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    original = "Who owned checkout at the incident time?"
+
+    first = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
+    }).json()
+    assert first["outcome"] == "CLARIFICATION_NEEDED"
+    assert first["unresolved"][0]["missing"] == "event_time"
+    assert "ownership can change over time" in first["unresolved"][0]["reason"].lower()
+    assert "latest owner" in first["unresolved"][0]["reason"].lower()
+    assert "check the latest record" in first["safe_next_step"].lower()
+
+    unknown = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "I don't know",
+    }).json()
+    assert unknown["outcome"] == "CLARIFICATION_NEEDED"
+    assert unknown["unresolved"][0]["missing"] == "event_time"
+    assert "ownership can change over time" in unknown["claims"][0]["display_text"].lower()
+    assert "check the latest record" in unknown["safe_next_step"].lower()
+    assert unknown["conversation"]["pending_question"] == original
+
+    latest = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "check the latest record",
+    }).json()
+    assert latest["outcome"] == "ANSWERED" and latest["complete"] is True
+    assert latest["basis"]["time_view"] == "latest_available"
+    assert "Team Green" in _display(latest)
+    assert _cites(latest) == ["REG-CHECKOUT@v2#owner_row"]
+    assert "9999-12-31T23:59:59Z" not in json.dumps(latest)
+
+    cid2 = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    assert client.post("/ask", headers=headers, json={
+        "conversation_id": cid2, "demo_persona": "on_call_engineer", "question": original,
+    }).json()["outcome"] == "CLARIFICATION_NEEDED"
+    assert client.post("/ask", headers=headers, json={
+        "conversation_id": cid2, "demo_persona": "on_call_engineer", "question": "I don't know",
+    }).json()["outcome"] == "CLARIFICATION_NEEDED"
+    historical = client.post("/ask", headers=headers, json={
+        "conversation_id": cid2, "demo_persona": "on_call_engineer",
+        "question": "2:14 a.m. UTC on 1 March 2026",
+    }).json()
+    assert historical["outcome"] == "ANSWERED" and historical["complete"] is True
+    assert "Team Blue" in _display(historical)
+    assert _cites(historical) == ["REG-CHECKOUT@v1#owner_row"]
+
+
+def test_ux_current_owner_is_latest_recorded_evidence_without_sentinel(client):
+    p = client.post("/ask", json={
+        "question": "Who is the current owner of checkout?",
+        "demo_persona": "on_call_engineer",
+    }).json()
+    assert p["outcome"] == "ANSWERED" and p["complete"] is True
+    assert p["claims"][0]["text"] == "Team Green is the current owner of checkout (latest authoritative record)."
+    display = p["claims"][0]["display_text"]
+    assert "latest recorded owner" in display.lower()
+    assert "not an independently verified real-world organizational fact" in display.lower()
+    assert "9999-12-31T23:59:59Z" not in json.dumps(p)
+    assert p["basis"]["snapshot_at"] is None
+    assert p["basis"]["as_known_at"] is None
+
+
+def test_ux_claim_level_citations_persist_and_reopen(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    answer = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer",
+        "question": "What failed at checkout at 02:14, who owned it, and may I roll back INC-104 at 03:10?",
+        "service_id": "checkout", "incident_id": "INC-104",
+        "event_time": "2026-03-01T02:14:00Z", "action_time": "2026-03-01T03:10:00Z",
+    }).json()
+    assert answer["outcome"] == "ANSWERED" and len(answer["claims"]) == 3
+
+    reopened = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers).json()
+    assert [m["seq"] for m in reopened["messages"]] == [1, 2]
+    stored = reopened["messages"][1]
+    assert len(stored["claims"]) == 3
+    for live, saved in zip(answer["claims"], stored["claims"]):
+        assert saved["claim_type"] == live["claim_type"]
+        assert saved["status"] == live["status"]
+        assert saved["display_text"] == live["display_text"]
+        assert [c["span_id"] for c in saved["citations"]] == [c["span_id"] for c in live["citations"]]
+        for cit in saved["citations"]:
+            assert cit["span_text"] and cit["locator"]
+    assert {f"{c['source_id']}@{c['version_id']}#{c['span_id']}" for c in stored["citations"]} == set(_cites(answer))
+
+
+def test_ux_history_metadata_and_browser_restore_guards(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    first_id = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    client.post("/ask", headers=headers, json={
+        "conversation_id": first_id, "demo_persona": "on_call_engineer",
+        "question": "Who owned checkout at 2:14 a.m. UTC on 1 March 2026?",
+    })
+    second_id = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    client.post("/ask", headers=headers, json={
+        "conversation_id": second_id, "demo_persona": "on_call_engineer",
+        "question": "Who owned checkout at the incident time?",
+    })
+    items = client.get("/conversations?persona=on_call_engineer", headers=headers).json()["conversations"]
+    assert [i["conversation_id"] for i in items] == [second_id, first_id]
+    assert [i["message_count"] for i in items] == [2, 2]
+    assert items[0]["first_question"] == "Who owned checkout at the incident time?"
+    assert items[0]["pending_missing"] == "event_time"
+    assert items[1]["first_question"] == "Who owned checkout at 2:14 a.m. UTC on 1 March 2026?"
+    assert items[0]["updated_at"] >= items[1]["updated_at"]
+
+    page = client.get("/").text
+    assert "function initConversation()" in page
+    assert "rememberActiveConversation(" in page
+    assert "if (gen !== generation || persona !== currentPersona()) return;" in page
+    assert "await reopenConversation(target.conversation_id)" in page
+    assert "initConversation();\nloadMetrics();" in page
+    assert "startNewConversation();\nrefreshConversationList();\nloadMetrics();" not in page
+    assert "renderClaimsInto(bubble, msg.claims, msg.content, msg.citations)" in page
+    assert "for (const cit of citations)" in page
+
+
+def test_ux_diagnostics_are_secondary_and_not_in_answer_surface(client):
+    page = client.get("/").text
+    assert '<details class="card">\n      <summary>How this answer was reached</summary>' in page
+    assert 'id="diagnostics"' in page
+    assert "$('diagnostics').textContent = JSON.stringify(" in page
+    assert "$('claims').replaceChildren();" in page
+    assert "const assistant = document.createElement('div');" in page
+    p = client.post("/ask", json={
+        "question": "Who owned checkout at 2:14 a.m. UTC on 1 March 2026?",
+        "demo_persona": "on_call_engineer",
+    }).json()
+    assert "9999-12-31T23:59:59Z" not in json.dumps(p)
+    assert p["diagnostics"]["visibility_note"]
