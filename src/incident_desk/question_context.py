@@ -20,6 +20,7 @@ MONTHS = {name.lower(): index for index, name in enumerate((
     "August", "September", "October", "November", "December",
 ), 1)}
 ISO_TIME = re.compile(r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})\b", re.I)
+ISO_DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 DATE = re.compile(r"\b(\d{1,2})\s+(" + "|".join(MONTHS) + r")\s+(\d{4})\b", re.I)
 CLOCK = re.compile(r"\b(\d{1,2}):(\d{2})\s*(a\.?m\.?|p\.?m\.?)?\s*UTC\b", re.I)
 INCIDENT = re.compile(r"\bINC-\d+\b", re.I)
@@ -33,9 +34,13 @@ def _times(text: str) -> list[str]:
             found.append((match.start(), fmt_utc(parse_utc(match.group()))))
         except ValueError:
             pass
-    dates = {(int(m[1]), MONTHS[m[2].lower()], int(m[3])) for m in DATE.finditer(text)}
+    dates = {(int(m[3]), MONTHS[m[2].lower()], int(m[1])) for m in DATE.finditer(text)}
+    for m in ISO_DATE.finditer(text):
+        if any(start <= m.start() < end for start, end in covered):
+            continue
+        dates.add((int(m[1]), int(m[2]), int(m[3])))
     if len(dates) == 1:
-        day, month, year = next(iter(dates))
+        year, month, day = next(iter(dates))
         for match in CLOCK.finditer(text):
             if any(start <= match.start() < end for start, end in covered):
                 continue
@@ -90,6 +95,53 @@ def is_repeat_without_time(question: str, pending_question: str | None, pending_
         return True
     # Same question restated without providing a time.
     return text.rstrip("?.! ") == pending.rstrip("?.! ")
+
+
+QUESTION_INTENT = re.compile(
+    r"\b(what|who|which|when|why|how|may i|can i|should i|do i|is there|are there|"
+    r"show|summarize|summary|recommend|runbook|rollback|roll back|failed|owner|owned|approve|"
+    r"authorized|authorised|status|contact|page|depend|upstream|downstream|diagnostic)\b", re.I)
+
+
+def _looks_like_time_only_reply(question: str, times: list[str]) -> bool:
+    text = question or ""
+    # If it looks like a new full question, don't treat as bare time reply.
+    if "?" in text and len(text.strip()) > 60:
+        return False
+    stripped = text.lower()
+    for m in ISO_TIME.finditer(text):
+        stripped = stripped.replace(m.group(0).lower(), " ")
+    stripped = DATE.sub(" ", stripped)
+    stripped = ISO_DATE.sub(" ", stripped)
+    stripped = CLOCK.sub(" ", stripped)
+    stripped = re.sub(r"\b(at|on|utc|time|the|it|was|is|please|use|try|around)\b", " ", stripped)
+    stripped = re.sub(r"[^a-z0-9]+", " ", stripped).strip()
+    # A bare time reply has little/no remaining intent.
+    return len(stripped.split()) <= 4 and not QUESTION_INTENT.search(stripped)
+
+
+def is_clarification_reply(question: str, pending_question: str | None, pending_missing: str | None) -> bool:
+    if not pending_question or not pending_missing:
+        return False
+    text = (question or "").strip()
+    if not text:
+        return False
+    if is_unknown_reply(text) or is_repeat_without_time(text, pending_question, pending_missing):
+        return True
+    if pending_missing in {"event_time", "action_time"}:
+        if is_latest_accept(text) or is_latest_decline(text):
+            return True
+        times = _times(text)
+        if times:
+            return _looks_like_time_only_reply(text, times)
+        return False
+    if pending_missing == "service_id":
+        services = {name for name in SERVICES if re.search(r"\b" + name + r"\b", text, re.I)}
+        return len(services) == 1 and not QUESTION_INTENT.search(text)
+    if pending_missing == "incident_id":
+        incidents = {m.group().upper() for m in INCIDENT.finditer(text)}
+        return len(incidents) == 1 and not QUESTION_INTENT.search(text)
+    return False
 
 
 def infer_context(question: str, prior: dict[str, str] | None = None, *,

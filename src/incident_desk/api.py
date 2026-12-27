@@ -18,8 +18,8 @@ from .db.ask import RevisionUnavailableError, db_access_decision, db_normalize_p
 from .db.postgres import connect as db_connect
 from .domain import AskRequest, Outcome, parse_utc
 from .question_context import (
-    clarification_for_missing,
     infer_context,
+    is_clarification_reply,
     is_latest_accept,
     is_latest_decline,
     is_repeat_without_time,
@@ -259,8 +259,12 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
             return _unavailable_conversations()
 
     prior_context = conversation["context"] if conversation is not None else body.conversation_context
-    pending_question = (conversation["pending_question"] if conversation is not None else None) or body.pending_question
-    pending_missing = (conversation["pending_missing"] if conversation is not None else None) or body.pending_missing
+    raw_pending_question = (conversation["pending_question"] if conversation is not None else None) or body.pending_question
+    raw_pending_missing = (conversation["pending_missing"] if conversation is not None else None) or body.pending_missing
+    clarification_reply = bool(raw_pending_question and raw_pending_missing and is_clarification_reply(
+        body.question, raw_pending_question, raw_pending_missing))
+    pending_question = raw_pending_question if clarification_reply else None
+    pending_missing = raw_pending_missing if clarification_reply else None
     unknown_reply = bool(pending_question and pending_missing and (
         is_unknown_reply(body.question)
         or is_repeat_without_time(body.question, pending_question, pending_missing)
@@ -269,35 +273,35 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
     latest_requested = bool(pending_question and pending_missing in {"event_time", "action_time"} and is_latest_accept(body.question))
 
     if unknown_reply:
-        detail = clarification_for_missing(pending_missing, (prior_context or {}).get("service_id") or body.service_id or body.service)
         if pending_missing == "event_time":
-            next_step = (
-                "No problem. I can check the latest published ownership record instead. "
-                "This will tell you the latest owner recorded in the evidence, rather than the owner at an unknown historical time. "
-                "Would you like me to do that? Reply with \"check the latest record\", or provide the UTC date and time if you prefer the historical answer."
+            message = (
+                "No problem. Ownership can change over time, and I can check the latest published "
+                "ownership record instead. Reply with \"check the latest record\" to use the latest "
+                "owner in the published registry, or provide the UTC date and time if you prefer the historical answer."
             )
         elif pending_missing == "action_time":
-            next_step = (
-                "No problem. Reply with \"check the latest record\" to use the latest published approval record, "
-                "or provide the UTC action time if you need the state at a specific moment."
+            message = (
+                "No problem. Approval can change over time, and I can check the latest published "
+                "approval record instead. Reply with \"check the latest record\" to use the latest "
+                "approval state in the published registry, or provide the UTC action time if you need the state at a specific moment."
             )
         else:
-            next_step = "Please provide the missing detail, or start a new question."
+            message = "No problem. Please provide the missing detail, or start a new question."
         payload = {
             "outcome": "CLARIFICATION_NEEDED",
             "complete": False,
             "claims": [{
                 "claim_type": "clarification",
                 "status": "CLARIFICATION_NEEDED",
-                "text": detail,
-                "display_text": detail,
+                "text": message,
+                "display_text": message,
                 "citations": [],
                 "relevant_times": {},
                 "basis": {"missing": pending_missing},
             }],
-            "unresolved": [{"task": "clarification", "status": "CLARIFICATION_NEEDED", "reason": detail, "missing": pending_missing}],
+            "unresolved": [{"task": "clarification", "status": "CLARIFICATION_NEEDED", "reason": message, "missing": pending_missing}],
             "basis": {"question_kind": ["clarification"], "demo_persona_simulated": True},
-            "safe_next_step": next_step,
+            "safe_next_step": message,
             "request_id": request_id,
             "diagnostics": {"request_id": request_id, "duration_ms": int((perf_counter() - started) * 1000), "stages": [], "visibility_note": "Diagnostics are synthetic/access-filtered; raw question text is not logged."},
             "conversation_context": {
@@ -316,7 +320,7 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
                             conn, conv_id, token_hash,
                             persona=demo_persona,
                             user_content=body.question,
-                            assistant_content=detail + "\n\n" + next_step,
+                            assistant_content=message,
                             citations=[],
                             claims=payload["claims"],
                             outcome="CLARIFICATION_NEEDED",
@@ -348,7 +352,7 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
         as_known_at_utc = None
 
     offsetless = _offsetless_timestamp(body.question)
-    if offsetless and not pending_question:
+    if offsetless:
         duration_ms = int((perf_counter() - started) * 1000)
         _log_event(request_id, "INVALID_INPUT", 422, duration_ms, [], demo_persona)
         telemetry.record({
@@ -479,12 +483,20 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
                 stored_context[key] = value
         missing = next((u.get("missing") for u in payload.get("unresolved", []) if u.get("missing")), None)
         next_pending_question = req.question if missing else None
-        pieces = [c.get("display_text") or c.get("text") or "" for c in payload["claims"]]
+        pieces: list[str] = []
+        for c in payload["claims"]:
+            text_piece = (c.get("display_text") or c.get("text") or "").strip()
+            if text_piece and text_piece not in pieces:
+                pieces.append(text_piece)
         if not pieces:
-            pieces = [u.get("reason") or "" for u in payload.get("unresolved", [])]
-        assistant_content = "\n\n".join(p for p in pieces if p) or payload.get("safe_next_step", "")
-        if not payload.get("complete") and payload.get("safe_next_step"):
-            assistant_content = (assistant_content + "\n\n" + payload["safe_next_step"]).strip()
+            for u in payload.get("unresolved", []):
+                text_piece = (u.get("reason") or "").strip()
+                if text_piece and text_piece not in pieces:
+                    pieces.append(text_piece)
+        next_step_text = (payload.get("safe_next_step") or "").strip()
+        if not payload.get("complete") and next_step_text and next_step_text not in pieces:
+            pieces.append(next_step_text)
+        assistant_content = "\n\n".join(pieces)
         seen_cites: set[str] = set()
         stored_citations: list[dict[str, Any]] = []
         for c in payload["claims"]:
@@ -994,15 +1006,14 @@ function render(data, status) {
   assistant.className = 'chat-message assistant';
   renderClaimsInto(assistant, claims, '', []);
 
-  if (!data.complete && (data.outcome !== 'ANSWERED' || (data.unresolved || []).length)) {
+  const claimTexts = new Set((claims || []).map(c => (c.display_text || c.text || '').trim()).filter(Boolean));
+  if (!data.complete && !((data.unresolved || []).length) && data.outcome !== 'ANSWERED') {
     const note = document.createElement('div');
     note.className = 'completeness-note';
-    note.textContent = (data.unresolved || []).length
-      ? 'One more detail is needed before I can answer completely.'
-      : 'The permitted evidence does not establish every part of this question.';
+    note.textContent = 'The permitted evidence does not establish every part of this question.';
     assistant.appendChild(note);
   }
-  if (data.safe_next_step && !data.complete) {
+  if (data.safe_next_step && !data.complete && !claimTexts.has((data.safe_next_step || '').trim())) {
     const note = document.createElement('div');
     note.className = 'completeness-note';
     note.textContent = data.safe_next_step;
@@ -1015,8 +1026,12 @@ function render(data, status) {
     assistant.appendChild(note);
   }
 
+  const unresolvedItems = (data.unresolved || []).filter(item => {
+    const reason = (item.reason || '').trim();
+    return reason && !claimTexts.has(reason) && reason !== (data.safe_next_step || '').trim();
+  });
   const unresolvedRoot = document.createElement('div');
-  if ((data.unresolved || []).length) {
+  if (unresolvedItems.length) {
     const heading = document.createElement('h3');
     heading.style.fontSize = '13px';
     heading.textContent = 'To finish your question:';
@@ -1024,7 +1039,7 @@ function render(data, status) {
     const list = document.createElement('ul');
     list.style.margin = '4px 0 0';
     list.style.paddingLeft = '18px';
-    for (const item of data.unresolved) {
+    for (const item of unresolvedItems) {
       const li = document.createElement('li');
       li.textContent = item.reason || 'Please add the missing detail.';
       list.appendChild(li);

@@ -68,3 +68,13 @@ def test_clarification_resolves_original_ambiguous_service_or_incident():
         pending_missing="incident_id",
     )
     assert incident["incident_id"] == "INC-104"
+
+def test_iso_date_supplied_once_applies_to_both_clock_times():
+    found = infer_context(
+        "What failed at checkout at 02:14 UTC on 2026-03-01, who owned it then, "
+        "and may I roll back INC-104 at 03:10 UTC?"
+    )
+    assert found == {
+        "service_id": "checkout", "incident_id": "INC-104",
+        "event_time": "2026-03-01T02:14:00Z", "action_time": "2026-03-01T03:10:00Z",
+    }

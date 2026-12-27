@@ -447,3 +447,286 @@ def test_ux_diagnostics_are_secondary_and_not_in_answer_surface(client):
     }).json()
     assert "9999-12-31T23:59:59Z" not in json.dumps(p)
     assert p["diagnostics"]["visibility_note"]
+
+
+def test_ux_single_clarification_is_not_duplicated(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    original = "Who owned checkout?"
+    first = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
+    }).json()
+    assert first["outcome"] == "CLARIFICATION_NEEDED" and first["complete"] is False
+    assert first["claims"] == []
+    assert len(first["unresolved"]) == 1
+    reason = first["unresolved"][0]["reason"]
+    assert first["unresolved"][0]["missing"] == "event_time"
+    assert "ownership can change over time" in reason.lower()
+    assert "latest owner" in reason.lower()
+    assert "check the latest record" in reason.lower()
+    assert first["safe_next_step"] == reason
+    assert first["conversation"]["pending_question"] == original
+    reopened = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers).json()
+    assistants = [m for m in reopened["messages"] if m["role"] == "assistant"]
+    assert len(assistants) == 1
+    assert assistants[0]["content"] == reason
+    assert assistants[0]["content"].lower().count("ownership can change over time") == 1
+    page = client.get("/").text
+    assert "const claimTexts = new Set" in page
+    assert "const unresolvedItems = (data.unresolved || []).filter" in page
+    assert "!claimTexts.has((data.safe_next_step || '').trim())" in page
+
+
+def test_ux_unknown_reply_offers_one_alternative_without_repeating_question(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    original = "Who owned checkout?"
+    assert client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
+    }).json()["outcome"] == "CLARIFICATION_NEEDED"
+    unknown = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "I DON'T KNOW",
+    }).json()
+    assert unknown["outcome"] == "CLARIFICATION_NEEDED" and unknown["complete"] is False
+    assert len(unknown["claims"]) == 1 and len(unknown["unresolved"]) == 1
+    message = unknown["claims"][0]["display_text"]
+    assert "ownership can change over time" in message.lower()
+    assert "check the latest record" in message.lower()
+    assert "latest published ownership record" in message.lower()
+    assert original.lower() not in message.lower()
+    assert "Team Blue" not in message and "Team Green" not in message
+    assert unknown["claims"][0]["citations"] == []
+    assert unknown["safe_next_step"] == message
+    assert unknown["conversation"]["pending_question"] == original
+    assert unknown["conversation"]["pending_missing"] == "event_time"
+    reopened = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers).json()
+    assert [m["seq"] for m in reopened["messages"]] == [1, 2, 3, 4]
+    stored = reopened["messages"][3]
+    assert stored["content"] == message
+    assert stored["content"].lower().count("ownership can change over time") == 1
+    assert stored["content"].lower().count("check the latest record") == 1
+
+
+def test_ux_check_latest_record_continues_original_question(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    original = "Who owned checkout?"
+    assert client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
+    }).json()["outcome"] == "CLARIFICATION_NEEDED"
+    latest = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "check the latest record",
+    }).json()
+    assert latest["outcome"] == "ANSWERED" and latest["complete"] is True
+    assert latest["basis"]["time_view"] == "latest_available"
+    assert "Team Green" in _display(latest)
+    assert _cites(latest) == ["REG-CHECKOUT@v2#owner_row"]
+    assert "9999-12-31T23:59:59Z" not in json.dumps(latest)
+    reopened = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers).json()
+    assert [m["seq"] for m in reopened["messages"]] == [1, 2, 3, 4]
+    assert reopened["pending_question"] is None and reopened["pending_missing"] is None
+    assert reopened["messages"][0]["content"] == original
+
+
+def test_ux_historical_time_reply_continues_original_question(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    original = "Who owned checkout?"
+    assert client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
+    }).json()["outcome"] == "CLARIFICATION_NEEDED"
+    historical = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer",
+        "question": "2:14 a.m. UTC on 1 March 2026",
+    }).json()
+    assert historical["outcome"] == "ANSWERED" and historical["complete"] is True
+    assert "Team Blue" in _display(historical)
+    assert _cites(historical) == ["REG-CHECKOUT@v1#owner_row"]
+    reopened = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers).json()
+    assert [m["seq"] for m in reopened["messages"]] == [1, 2, 3, 4]
+    assert reopened["pending_question"] is None and reopened["pending_missing"] is None
+    assert reopened["messages"][0]["content"] == original
+    assert reopened["messages"][2]["content"] == "2:14 a.m. UTC on 1 March 2026"
+
+
+def test_ux_unrelated_question_clears_pending_and_preserves_history(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    original = "Who owned checkout?"
+    first = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
+    }).json()
+    assert first["outcome"] == "CLARIFICATION_NEEDED"
+    runbook_question = "What does the checkout timeout runbook recommend?"
+    runbook = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": runbook_question,
+    }).json()
+    assert runbook["outcome"] == "ANSWERED" and runbook["complete"] is True
+    assert runbook["unresolved"] == []
+    assert runbook["claims"][0]["claim_type"] == "runbook_procedure"
+    assert _cites(runbook) == ["RB-CHECKOUT-TIMEOUT@v3#diagnostics"]
+    assert "runbook recommends" in _display(runbook).lower()
+    reopened = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers).json()
+    assert reopened["pending_question"] is None and reopened["pending_missing"] is None
+    assert [m["seq"] for m in reopened["messages"]] == [1, 2, 3, 4]
+    assert reopened["messages"][0]["content"] == original
+    assert reopened["messages"][1]["outcome"] == "CLARIFICATION_NEEDED"
+    assert reopened["messages"][2]["content"] == runbook_question
+    assert reopened["messages"][3]["outcome"] == "ANSWERED"
+
+
+def test_ux_new_conversation_starts_clean_while_old_history_is_kept(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    first_id = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    original = "Who owned checkout?"
+    assert client.post("/ask", headers=headers, json={
+        "conversation_id": first_id, "demo_persona": "on_call_engineer", "question": original,
+    }).json()["outcome"] == "CLARIFICATION_NEEDED"
+    second_id = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    runbook = client.post("/ask", headers=headers, json={
+        "conversation_id": second_id, "demo_persona": "on_call_engineer",
+        "question": "What does the checkout timeout runbook recommend?",
+    }).json()
+    assert runbook["outcome"] == "ANSWERED" and runbook["complete"] is True
+    second = client.get(f"/conversations/{second_id}?persona=on_call_engineer", headers=headers).json()
+    assert [m["seq"] for m in second["messages"]] == [1, 2]
+    assert second["pending_question"] is None and second["pending_missing"] is None
+    old = client.get(f"/conversations/{first_id}?persona=on_call_engineer", headers=headers).json()
+    assert [m["seq"] for m in old["messages"]] == [1, 2]
+    assert old["pending_question"] == original and old["pending_missing"] == "event_time"
+
+
+def test_ux_multipart_question_extracts_both_times_from_iso_date(client):
+    question = (
+        "What failed at checkout at 02:14 UTC on 2026-03-01, who owned it then, "
+        "and may I roll back INC-104 at 03:10 UTC?"
+    )
+    p = client.post("/ask", json={
+        "question": question, "demo_persona": "on_call_engineer",
+    }).json()
+    assert p["outcome"] == "ANSWERED" and p["complete"] is True
+    assert p["unresolved"] == []
+    assert [c["claim_type"] for c in p["claims"]] == [
+        "impact_scope_observed", "ownership_at_time", "rollback_authorization",
+    ]
+    assert set(_cites(p)) == {
+        "ALERT-CHECKOUT-001@v1#alert", "ALERT-CHECKOUT-002@v1#alert",
+        "REG-CHECKOUT@v1#owner_row", "APR-INC104-ROLLBACK-REV@v1#revocation",
+    }
+    display = _display(p)
+    assert "Team Blue" in display and "not authorized" in display.lower()
+    assert "payments failed" not in display.lower() and "root cause" not in display.lower()
+    owner = next(c for c in p["claims"] if c["claim_type"] == "ownership_at_time")
+    approval = next(c for c in p["claims"] if c["claim_type"] == "rollback_authorization")
+    assert owner["relevant_times"]["event_time"] == "2026-03-01T02:14:00Z"
+    assert approval["relevant_times"]["action_time"] == "2026-03-01T03:10:00Z"
+
+
+def test_ux_offsetless_timestamp_rejected_during_pending_and_valid_offsets_preserved(client):
+    bad = client.post("/ask", json={
+        "question": "Who owned checkout at 2026-03-01T02:14:00?",
+        "service_id": "checkout", "demo_persona": "on_call_engineer",
+    })
+    assert bad.status_code == 422
+    body = bad.json()
+    assert body["error"] == "invalid_timestamp" and body["field"] == "question"
+    assert "timezone" in body["detail"].lower()
+    assert "claims" not in body
+
+    bad_field = client.post("/ask", json={
+        "question": "Who owned checkout?", "service_id": "checkout",
+        "event_time": "2026-03-01T02:14:00", "demo_persona": "on_call_engineer",
+    })
+    assert bad_field.status_code == 422
+    assert bad_field.json()["error"] == "invalid_timestamp"
+    assert bad_field.json()["field"] == "event_time"
+
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    assert client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "Who owned checkout?",
+    }).json()["outcome"] == "CLARIFICATION_NEEDED"
+    pending_bad = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer",
+        "question": "2026-03-01T02:14:00",
+    })
+    assert pending_bad.status_code == 422
+    assert pending_bad.json()["error"] == "invalid_timestamp"
+    reopened = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers).json()
+    assert [m["seq"] for m in reopened["messages"]] == [1, 2]
+    assert reopened["pending_question"] == "Who owned checkout?"
+    assert reopened["pending_missing"] == "event_time"
+
+    for timestamp in ("2026-03-01T02:14:00Z", "2026-03-01T02:14:00+00:00", "2026-03-01T04:14:00+02:00"):
+        valid = client.post("/ask", json={
+            "question": f"Who owned checkout at {timestamp}?",
+            "demo_persona": "on_call_engineer",
+        }).json()
+        assert valid["outcome"] == "ANSWERED" and valid["complete"] is True
+        assert "Team Blue" in _display(valid)
+        assert _cites(valid) == ["REG-CHECKOUT@v1#owner_row"]
+
+
+def test_ux_clarifications_not_stored_or_rendered_twice(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    first = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "Who owned checkout?",
+    }).json()
+    assert len(first["unresolved"]) == 1
+    assert len({u["reason"] for u in first["unresolved"]}) == 1
+    assert first["claims"] == []
+    assert first["safe_next_step"] == first["unresolved"][0]["reason"]
+    unknown = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "I'm not sure",
+    }).json()
+    assert len(unknown["claims"]) == 1 and len(unknown["unresolved"]) == 1
+    assert unknown["claims"][0]["display_text"] == unknown["unresolved"][0]["reason"]
+    assert unknown["safe_next_step"] == unknown["claims"][0]["display_text"]
+    reopened = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers).json()
+    contents = [m["content"] for m in reopened["messages"] if m["role"] == "assistant"]
+    assert len(contents) == 2
+    for content in contents:
+        assert content.count("\n\n") == 0
+        assert content.lower().count("check the latest record") == 1
+    page = client.get("/").text
+    assert "const unresolvedItems" in page
+    assert "reason !== (data.safe_next_step || '').trim()" in page
+
+
+def test_ux_existing_citation_persona_and_session_isolation_intact(client):
+    token_a, token_b = uuid.uuid4().hex, uuid.uuid4().hex
+    h_a, h_b = {"X-Demo-Session": token_a}, {"X-Demo-Session": token_b}
+    cid = client.post("/conversations", headers=h_a, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    answer = client.post("/ask", headers=h_a, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer",
+        "question": "Who owned checkout at 2:14 a.m. UTC on 1 March 2026?",
+    }).json()
+    assert answer["outcome"] == "ANSWERED" and answer["complete"] is True
+    claim = answer["claims"][0]
+    assert claim["citations"][0]["span_text"].startswith("REG-CHECKOUT,v1,owner_row,checkout,Team Blue")
+    assert claim["citations"][0]["locator"]
+    reopened = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=h_a).json()
+    stored_claim = reopened["messages"][1]["claims"][0]
+    assert stored_claim["claim_type"] == claim["claim_type"]
+    assert stored_claim["citations"][0]["span_text"] == claim["citations"][0]["span_text"]
+    assert stored_claim["citations"][0]["locator"] == claim["citations"][0]["locator"]
+    assert client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=h_b).status_code == 404
+    assert client.get("/conversations?persona=on_call_engineer", headers=h_b).json()["conversations"] == []
+    public = client.post("/ask", json={
+        "question": "Summarize the restricted security note for INC-104.",
+        "demo_persona": "public",
+    }).json()
+    assert public["outcome"] == "INSUFFICIENT_EVIDENCE"
+    assert _cites(public) == []
+    dump = json.dumps(public).lower()
+    for forbidden in ("suspected", "credential misuse", "note-inc104", "restricted detail"):
+        assert forbidden not in dump

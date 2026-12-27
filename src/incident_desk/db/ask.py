@@ -470,7 +470,7 @@ def _needs_db_clarification(req: AskRequest, task: DBTask) -> Claim | None:
             return Claim(
                 task.name,
                 Outcome.CLARIFICATION_NEEDED,
-                "Checkout ownership can change over time. What was the incident date and event time in UTC? If you do not know, I can check the latest owner in the published registry instead.",
+                'Ownership can change over time, so I need the UTC date and time you mean. Provide the incident date and time in UTC, or reply "check the latest record" and I will use the latest owner in the published registry instead.',
                 [],
                 {},
                 {"missing": "event_time", "needs_time_reason": "ownership_time_sensitive"},
@@ -483,7 +483,14 @@ def _needs_db_clarification(req: AskRequest, task: DBTask) -> Claim | None:
         if not req.incident_id:
             return Claim("approval_status", Outcome.CLARIFICATION_NEEDED, "Which incident ID should I check approval for?", [], {}, {"missing": "incident_id"})
         if not (req.action_time or req.event_time):
-            return Claim("approval_status", Outcome.CLARIFICATION_NEEDED, "What date and action time in UTC should I check for approval?", [], {}, {"missing": "action_time"})
+            return Claim(
+                "approval_status",
+                Outcome.CLARIFICATION_NEEDED,
+                'Approval can change over time, so I need the UTC action time you mean. Provide the date and time in UTC, or reply "check the latest record" and I will use the latest approval state in the published registry instead.',
+                [],
+                {},
+                {"missing": "action_time"},
+            )
         for value in (req.action_time, req.event_time):
             if value:
                 try:
@@ -1070,6 +1077,7 @@ def handle_db_request(req: AskRequest, *, conn: Connection, revision_id: int | N
     _trace("access", "ok", persona=req.demo_persona, task_count=len(tasks))
     claims: list[Claim] = []
     unresolved: list[dict[str, Any]] = []
+    seen_unresolved: set[tuple[str, str | None, str]] = set()
     for task in tasks:
         if task.name == "approval" and not req.action_time and any(
             other.name in {"ownership", "alerts"} for other in tasks
@@ -1079,7 +1087,10 @@ def handle_db_request(req: AskRequest, *, conn: Connection, revision_id: int | N
         else:
             clarification = _needs_db_clarification(req, task)
         if clarification is not None:
-            unresolved.append({"task": task.name, "status": clarification.status.value, "reason": clarification.text, "missing": clarification.basis.get("missing")})
+            unresolved_key = (clarification.text, clarification.basis.get("missing"), clarification.status.value)
+            if unresolved_key not in seen_unresolved:
+                seen_unresolved.add(unresolved_key)
+                unresolved.append({"task": task.name, "status": clarification.status.value, "reason": clarification.text, "missing": clarification.basis.get("missing")})
             continue
         if task.name == "ownership":
             produced = _ownership_claim(req, records, cutoff)
@@ -1139,15 +1150,15 @@ def handle_db_request(req: AskRequest, *, conn: Connection, revision_id: int | N
     if unresolved or any(c.status == Outcome.CLARIFICATION_NEEDED for c in claims):
         missing = {u.get("missing") for u in unresolved}
         if missing & {"event_time"}:
-            safe_next = (
-                "Provide the UTC date and time you care about, or reply with \"check the latest record\" "
-                "and I will use the latest owner in the published registry for the original question."
-            )
+            safe_next = next((u.get("reason") for u in unresolved if u.get("missing") == "event_time" and u.get("reason")),
+                             "Provide the UTC date and time you care about, or reply with \"check the latest record\" to use the latest owner in the published registry for the original question.")
         elif missing & {"action_time"}:
-            safe_next = (
-                "Provide the UTC action time you care about, or reply with \"check the latest record\" "
-                "to use the latest published approval record for the original question."
-            )
+            safe_next = next((u.get("reason") for u in unresolved if u.get("missing") == "action_time" and u.get("reason")),
+                             "Provide the UTC action time you care about, or reply with \"check the latest record\" to use the latest approval state in the published registry for the original question.")
+        elif len(unresolved) == 1 and unresolved[0].get("reason"):
+            safe_next = unresolved[0]["reason"]
+        elif not unresolved:
+            safe_next = next((c.text for c in claims if c.status == Outcome.CLARIFICATION_NEEDED and c.text), safe_next)
         else:
             safe_next = "Provide the missing context (service/incident/time/action) so the assistant can use the right evidence."
     if any(c.claim_type == "current_contact" and c.status != Outcome.ANSWERED for c in claims):
