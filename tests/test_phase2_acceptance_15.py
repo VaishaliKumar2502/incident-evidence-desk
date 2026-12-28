@@ -730,3 +730,112 @@ def test_ux_existing_citation_persona_and_session_isolation_intact(client):
     dump = json.dumps(public).lower()
     for forbidden in ("suspected", "credential misuse", "note-inc104", "restricted detail"):
         assert forbidden not in dump
+
+
+def test_ux_latest_record_transcript_after_unknown_answers_original_question(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    original = "Who owned checkout?"
+    first = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
+    }).json()
+    assert first["outcome"] == "CLARIFICATION_NEEDED"
+    unknown = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "I don't know.",
+    }).json()
+    assert unknown["outcome"] == "CLARIFICATION_NEEDED"
+    assert unknown["conversation"]["pending_question"] == original
+    assert "Team Green" not in json.dumps(unknown)
+
+    reply = "No, you give me the answer based on last record."
+    latest = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": reply,
+    }).json()
+    assert latest["outcome"] == "ANSWERED" and latest["complete"] is True
+    assert latest["unresolved"] == []
+    assert latest["basis"]["revision_id"] == 1
+    assert latest["basis"]["time_view"] == "latest_available"
+    assert len(latest["claims"]) == 1
+    claim = latest["claims"][0]
+    assert claim["claim_type"] == "ownership_at_time"
+    assert claim["status"] == "ANSWERED"
+    assert "Team Green" in claim["display_text"]
+    assert "Team Blue" not in claim["display_text"]
+    assert claim["basis"]["effective_from"] == "2026-03-01T03:00:00Z"
+    assert _cites(latest) == ["REG-CHECKOUT@v2#owner_row"]
+    assert "9999-12-31T23:59:59Z" not in json.dumps(latest)
+    assert latest["conversation"]["pending_question"] is None
+    assert latest["conversation"]["pending_missing"] is None
+
+    reopened = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers).json()
+    assert reopened["pending_question"] is None and reopened["pending_missing"] is None
+    assert reopened["context"]["service_id"] == "checkout"
+    assert [m["seq"] for m in reopened["messages"]] == [1, 2, 3, 4, 5, 6]
+    assert reopened["messages"][0]["content"] == original
+    assert reopened["messages"][2]["content"] == "I don't know."
+    assert reopened["messages"][4]["content"] == reply
+    stored = reopened["messages"][5]
+    assert stored["outcome"] == "ANSWERED" and stored["complete"] is True
+    assert stored["content"] == claim["display_text"]
+    assert stored["claims"][0]["claim_type"] == "ownership_at_time"
+    assert stored["claims"][0]["basis"]["effective_from"] == "2026-03-01T03:00:00Z"
+    assert stored["claims"][0]["citations"][0]["span_text"].startswith(
+        "REG-CHECKOUT,v2,owner_row,checkout,Team Green"
+    )
+    assert stored["claims"][0]["citations"][0]["locator"]
+    assert [
+        f"{c['source_id']}@{c['version_id']}#{c['span_id']}" for c in stored["citations"]
+    ] == ["REG-CHECKOUT@v2#owner_row"]
+
+
+@pytest.mark.parametrize("reply", [
+    "Just tell me based on the latest record.",
+    "Use the latest available ownership record.",
+    "I don't know the time; look up the latest owner.",
+    "Yes, check the latest record.",
+])
+def test_ux_latest_record_natural_language_variations(client, reply):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    original = "Who owned checkout?"
+    assert client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
+    }).json()["outcome"] == "CLARIFICATION_NEEDED"
+    assert client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "I don't know.",
+    }).json()["outcome"] == "CLARIFICATION_NEEDED"
+    latest = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": reply,
+    }).json()
+    assert latest["outcome"] == "ANSWERED" and latest["complete"] is True
+    assert latest["basis"]["time_view"] == "latest_available"
+    assert "Team Green" in _display(latest)
+    assert _cites(latest) == ["REG-CHECKOUT@v2#owner_row"]
+    assert latest["conversation"]["pending_question"] is None
+    assert latest["conversation"]["pending_missing"] is None
+
+
+@pytest.mark.parametrize("reply", [
+    "No.",
+    "No, I will provide the time.",
+    "No, not the latest record; I want the historical owner.",
+])
+def test_ux_no_reply_without_latest_request_does_not_execute_latest(client, reply):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    original = "Who owned checkout?"
+    assert client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
+    }).json()["outcome"] == "CLARIFICATION_NEEDED"
+    response = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": reply,
+    }).json()
+    assert response["outcome"] == "CLARIFICATION_NEEDED" and response["complete"] is False
+    assert response["unresolved"][0]["missing"] == "event_time"
+    assert _cites(response) == []
+    assert "Team Green" not in json.dumps(response)
+    assert response["conversation"]["pending_question"] == original
+    assert response["conversation"]["pending_missing"] == "event_time"

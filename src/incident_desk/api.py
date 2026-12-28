@@ -265,12 +265,12 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
         body.question, raw_pending_question, raw_pending_missing))
     pending_question = raw_pending_question if clarification_reply else None
     pending_missing = raw_pending_missing if clarification_reply else None
-    unknown_reply = bool(pending_question and pending_missing and (
+    latest_requested = bool(pending_question and pending_missing in {"event_time", "action_time"} and is_latest_accept(body.question))
+    unknown_reply = bool(not latest_requested and pending_question and pending_missing and (
         is_unknown_reply(body.question)
         or is_repeat_without_time(body.question, pending_question, pending_missing)
         or (pending_missing in {"event_time", "action_time"} and is_latest_decline(body.question))
     ))
-    latest_requested = bool(pending_question and pending_missing in {"event_time", "action_time"} and is_latest_accept(body.question))
 
     if unknown_reply:
         if pending_missing == "event_time":

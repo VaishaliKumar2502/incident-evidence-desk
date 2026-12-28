@@ -62,8 +62,27 @@ UNKNOWN_REPLY = re.compile(
     r"\b(i\s+don'?t\s+know|dont\s+know|do\s+not\s+know|i'?m\s+not\s+sure|not\s+sure|"
     r"i\s+don'?t\s+have\s+(that|this|it|the\s+information)|dont\s+have\s+(that|this|it|the\s+information)|"
     r"no\s+idea|unknown|can\s+you\s+check(\s+it)?|you\s+check|please\s+check)\b", re.I)
-LATEST_ACCEPT = re.compile(
-    r"\b(yes\b|yeah\b|yep\b|sure\b|ok\b|okay\b|please do|go ahead|check( the)? latest|latest( record| owner| available)?|use latest)\b", re.I)
+LATEST_WORD = r"(?:latest|last|most\s+recent)"
+LATEST_OBJECT = re.compile(
+    rf"\b{LATEST_WORD}\b(?:\s+(?:available|published|recorded|ownership|owner|approval|registry)){{0,4}}"
+    r"\s+(?:record|records|owner|ownership|state|evidence|status|entry|row|version|one|available|published)\b",
+    re.I,
+)
+LATEST_REQUEST = re.compile(
+    rf"\b(?:check|checking|use|using|look\s*up|show|tell|give|base[ds]?|go\s+with|pick|answer|take|find)\b"
+    rf"[^.!?;,]{{0,45}}\b{LATEST_WORD}\b",
+    re.I,
+)
+LATEST_BARE = re.compile(
+    rf"^\s*(?:just\s+|please\s+)*(?:the\s+)?{LATEST_WORD}(?:\s+(?:record|owner|one|available|published))?[.!?]*\s*$",
+    re.I,
+)
+LATEST_SHORT_ACCEPT = re.compile(
+    r"^\s*(?:yes|yeah|yep|sure|ok(?:ay)?|please\s+do|go\s+ahead|do\s+it)(?:[,\s]+please)?[.!?]*\s*$",
+    re.I,
+)
+LATEST_CLAUSE_BOUNDARY = re.compile(r"[,;.!?]|\bbut\b", re.I)
+LATEST_NEGATED = re.compile(r"\b(?:not|never|don'?t|do\s+not|without|instead\s+of|avoid)\b", re.I)
 LATEST_DECLINE = re.compile(r"\b(no\b|nope\b|not now\b|i'?ll provide|i will provide|let me provide)\b", re.I)
 
 
@@ -72,9 +91,29 @@ def is_unknown_reply(question: str) -> bool:
     return bool(text and UNKNOWN_REPLY.search(text))
 
 
+def _latest_term_is_negated(text: str, position: int) -> bool:
+    clause_start = 0
+    for boundary in LATEST_CLAUSE_BOUNDARY.finditer(text, 0, position):
+        clause_start = boundary.end()
+    return bool(LATEST_NEGATED.search(text[clause_start:position]))
+
+
+def _has_unnegated_latest_signal(text: str) -> bool:
+    for pattern in (LATEST_OBJECT, LATEST_REQUEST):
+        for match in pattern.finditer(text):
+            term = re.search(LATEST_WORD, match.group(0), re.I)
+            if term is not None and not _latest_term_is_negated(text, match.start() + term.start()):
+                return True
+    return False
+
+
 def is_latest_accept(question: str) -> bool:
     text = (question or "").strip()
-    return bool(text and LATEST_ACCEPT.search(text) and not _times(text))
+    if not text or _times(text):
+        return False
+    if LATEST_SHORT_ACCEPT.search(text) or LATEST_BARE.search(text):
+        return True
+    return _has_unnegated_latest_signal(text)
 
 
 def is_latest_decline(question: str) -> bool:
@@ -126,10 +165,12 @@ def is_clarification_reply(question: str, pending_question: str | None, pending_
     text = (question or "").strip()
     if not text:
         return False
+    if pending_missing in {"event_time", "action_time"} and is_latest_accept(text):
+        return True
     if is_unknown_reply(text) or is_repeat_without_time(text, pending_question, pending_missing):
         return True
     if pending_missing in {"event_time", "action_time"}:
-        if is_latest_accept(text) or is_latest_decline(text):
+        if is_latest_decline(text):
             return True
         times = _times(text)
         if times:
