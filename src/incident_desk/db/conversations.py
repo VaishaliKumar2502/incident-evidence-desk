@@ -49,6 +49,48 @@ def validate_conversation_id(value: str | None) -> str:
     return value.lower()
 
 
+_SAFE_STAGE_DETAIL_KEYS = frozenset({
+    "claim_type", "claim_status", "citation_count", "persona", "task_count",
+    "revision_id", "redacted", "field", "source_count", "mode", "outcome",
+    "claim_count", "unresolved_count", "error_category",
+})
+
+
+def _safe_diagnostics(value: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    out: dict[str, Any] = {}
+    if isinstance(value.get("request_id"), str):
+        out["request_id"] = value["request_id"][:64]
+    if isinstance(value.get("duration_ms"), (int, float)) and not isinstance(value.get("duration_ms"), bool) and value["duration_ms"] >= 0:
+        out["duration_ms"] = int(value["duration_ms"])
+    if isinstance(value.get("revision_id"), int) and not isinstance(value.get("revision_id"), bool) and value["revision_id"] >= 1:
+        out["revision_id"] = value["revision_id"]
+    for key in ("visibility_note", "access", "evidence_mode", "outcome"):
+        if isinstance(value.get(key), str):
+            out[key] = value[key][:300]
+    if isinstance(value.get("stages"), list):
+        stages: list[dict[str, Any]] = []
+        for stage in value["stages"][:50]:
+            if not isinstance(stage, dict) or not isinstance(stage.get("stage"), str):
+                continue
+            item: dict[str, Any] = {"stage": stage["stage"][:64], "status": str(stage.get("status") or "")[:32]}
+            duration = stage.get("duration_ms")
+            if isinstance(duration, (int, float)) and not isinstance(duration, bool) and duration >= 0:
+                item["duration_ms"] = int(duration)
+            detail = stage.get("detail")
+            if isinstance(detail, dict):
+                safe_detail = {
+                    k: v for k, v in detail.items()
+                    if k in _SAFE_STAGE_DETAIL_KEYS and isinstance(v, (str, int, float, bool))
+                }
+                if safe_detail:
+                    item["detail"] = safe_detail
+            stages.append(item)
+        out["stages"] = stages
+    return out
+
+
 def _message_dict(row: dict[str, Any]) -> dict[str, Any]:
     claims = row.get("claims_json") or []
     return {
@@ -61,6 +103,7 @@ def _message_dict(row: dict[str, Any]) -> dict[str, Any]:
         "outcome": row["outcome"],
         "complete": row["complete"],
         "basis": row["basis_json"] or {},
+        "diagnostics": _safe_diagnostics(row.get("diagnostics_json")),
     }
 
 
@@ -121,28 +164,40 @@ def get_conversation(conn: Connection, conversation_id: str, token_hash: str, pe
 def list_conversations(conn: Connection, token_hash: str, persona: str | None = None) -> list[dict[str, Any]]:
     bind_session(conn, token_hash)
     sql = """
-        SELECT c.conversation_id, c.persona, c.pending_missing, c.updated_at_utc,
+        SELECT c.conversation_id, c.persona, c.pending_missing, c.created_at_utc, c.updated_at_utc,
                (SELECT m.content FROM demo_messages m
-                 WHERE m.conversation_id=c.conversation_id AND m.role='user'
+                 WHERE m.conversation_id=c.conversation_id AND m.session_token_hash=c.session_token_hash
+                   AND m.role='user'
                  ORDER BY m.seq ASC LIMIT 1) AS first_question,
+               (SELECT m.content FROM demo_messages m
+                 WHERE m.conversation_id=c.conversation_id AND m.session_token_hash=c.session_token_hash
+                 ORDER BY m.seq DESC LIMIT 1) AS latest_content,
+               (SELECT MAX(m.message_id) FROM demo_messages m
+                 WHERE m.conversation_id=c.conversation_id AND m.session_token_hash=c.session_token_hash) AS last_message_id,
                (SELECT COUNT(*) FROM demo_messages m
-                 WHERE m.conversation_id=c.conversation_id) AS message_count
+                 WHERE m.conversation_id=c.conversation_id AND m.session_token_hash=c.session_token_hash) AS message_count
         FROM demo_conversations c
         WHERE c.session_token_hash=%s
+          AND EXISTS (
+              SELECT 1 FROM demo_messages em
+              WHERE em.conversation_id=c.conversation_id AND em.session_token_hash=c.session_token_hash
+          )
     """
     params: list[Any] = [token_hash]
     if persona is not None:
         sql += " AND c.persona=%s"
         params.append(persona)
-    sql += " ORDER BY c.updated_at_utc DESC, c.conversation_id DESC LIMIT 30"
+    sql += " ORDER BY c.updated_at_utc DESC, last_message_id DESC NULLS LAST, c.conversation_id DESC LIMIT 30"
     rows = conn.execute(sql, params).fetchall()
     return [
         {
             "conversation_id": str(r["conversation_id"]),
             "persona": r["persona"],
-            "first_question": r["first_question"] or "New conversation",
+            "first_question": r["first_question"] or "Saved conversation",
+            "preview": (r["latest_content"] or "")[:160],
             "message_count": int(r["message_count"]),
             "pending_missing": r["pending_missing"],
+            "created_at": r["created_at_utc"].isoformat() if r.get("created_at_utc") else None,
             "updated_at": r["updated_at_utc"].isoformat() if r.get("updated_at_utc") else None,
         }
         for r in rows
@@ -165,6 +220,7 @@ def append_turn(
     context: dict[str, Any],
     pending_question: str | None,
     pending_missing: str | None,
+    diagnostics: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     bind_session(conn, token_hash)
     conn.execute("SELECT conversation_id FROM demo_conversations WHERE conversation_id=%s FOR UPDATE", (conversation_id,))
@@ -174,6 +230,7 @@ def append_turn(
     row, messages = found
     owner_hash = row["session_token_hash"]
     next_seq = max((m["seq"] for m in messages), default=0) + 1
+    safe_diag = _safe_diagnostics(diagnostics)
     conn.execute(
         """
         INSERT INTO demo_messages(conversation_id, session_token_hash, seq, role, content, citations_json, outcome, complete, basis_json, claims_json)
@@ -183,8 +240,8 @@ def append_turn(
     )
     conn.execute(
         """
-        INSERT INTO demo_messages(conversation_id, session_token_hash, seq, role, content, citations_json, outcome, complete, basis_json, claims_json)
-        VALUES (%s, %s, %s, 'assistant', %s, %s::jsonb, %s, %s, %s::jsonb, %s::jsonb)
+        INSERT INTO demo_messages(conversation_id, session_token_hash, seq, role, content, citations_json, outcome, complete, basis_json, claims_json, diagnostics_json)
+        VALUES (%s, %s, %s, 'assistant', %s, %s::jsonb, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb)
         """,
         (
             conversation_id,
@@ -196,12 +253,13 @@ def append_turn(
             complete,
             json.dumps(basis, sort_keys=True),
             json.dumps(claims or [], sort_keys=True),
+            json.dumps(safe_diag, sort_keys=True),
         ),
     )
     conn.execute(
         """
         UPDATE demo_conversations
-        SET context_json=%s::jsonb, pending_question=%s, pending_missing=%s, updated_at_utc=NOW()
+        SET context_json=%s::jsonb, pending_question=%s, pending_missing=%s, updated_at_utc=clock_timestamp()
         WHERE conversation_id=%s AND session_token_hash=%s
         """,
         (json.dumps(context, sort_keys=True), pending_question, pending_missing, conversation_id, token_hash),

@@ -222,3 +222,43 @@ def test_evidence_tables_read_only_for_reader_role(rls_env):
         assert conn.execute("SELECT count(*) AS n FROM source_versions").fetchone()["n"] == 0
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("DELETE FROM source_access_events")
+
+
+def test_diagnostics_json_insert_and_rls_isolation_under_reader_role(rls_env):
+    _, _, admin_dsn = rls_env
+    hash_a = conv_store.hash_session_token("c" * 32)
+    hash_b = conv_store.hash_session_token("d" * 32)
+    with _reader(rls_env) as conn_a, _reader(rls_env) as conn_b:
+        conv = conv_store.create_conversation(conn_a, hash_a, "on_call_engineer")
+        cid = conv["conversation_id"]
+        diag = {
+            "request_id": "req-rls-diag",
+            "duration_ms": 17,
+            "revision_id": 3,
+            "visibility_note": "Diagnostics are synthetic/access-filtered; raw question text is not logged.",
+            "stages": [{"stage": "pin_revision", "status": "ok", "duration_ms": 0, "detail": {"revision_id": 3}}],
+        }
+        assert conv_store.append_turn(
+            conn_a, cid, hash_a, **_turn(diagnostics=diag)
+        ) is not None
+        listed = conv_store.list_conversations(conn_a, hash_a, persona="on_call_engineer")
+        assert [i["conversation_id"] for i in listed] == [cid]
+        conn_a.commit()
+
+        got_a = conv_store.get_conversation(conn_a, cid, hash_a, persona="on_call_engineer")
+        assert got_a is not None
+        assert got_a["messages"][1]["diagnostics"] == diag
+        assert got_a["messages"][0]["diagnostics"] == {}
+
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn_a.execute("UPDATE demo_messages SET diagnostics_json='{}'::jsonb WHERE conversation_id=%s", (cid,))
+        conn_a.rollback()
+
+        assert conv_store.get_conversation(conn_b, cid, hash_b, persona="on_call_engineer") is None
+        assert conv_store.list_conversations(conn_b, hash_b, persona="on_call_engineer") == []
+
+    with connect(admin_dsn) as admin:
+        stored = admin.execute(
+            "SELECT diagnostics_json FROM demo_messages WHERE conversation_id=%s AND role='assistant'", (cid,)
+        ).fetchone()["diagnostics_json"]
+        assert stored == diag

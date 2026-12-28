@@ -179,6 +179,8 @@ def create_conversation_endpoint(body: ConversationBody, request: Request) -> JS
 
 @app.get("/conversations")
 def list_conversations_endpoint(request: Request, persona: str = "on_call_engineer") -> JSONResponse:
+    if persona not in DEMO_PERSONAS:
+        return JSONResponse(status_code=400, content={"error": "invalid_persona"})
     try:
         token_hash = conv_store.hash_session_token(_session_token(request))
         db_url = _conversation_db_url()
@@ -196,6 +198,8 @@ def list_conversations_endpoint(request: Request, persona: str = "on_call_engine
 
 @app.get("/conversations/{conversation_id}")
 def get_conversation_endpoint(conversation_id: str, request: Request, persona: str) -> JSONResponse:
+    if persona not in DEMO_PERSONAS:
+        return JSONResponse(status_code=400, content={"error": "invalid_persona"})
     try:
         token_hash = conv_store.hash_session_token(_session_token(request))
         conv_id = conv_store.validate_conversation_id(conversation_id)
@@ -228,6 +232,49 @@ def dashboard() -> str:
 @app.get("/", response_class=HTMLResponse)
 def demo_page() -> str:
     return DEMO_HTML
+
+
+class _ConversationPersistError(RuntimeError):
+    pass
+
+
+def _persist_turn_atomic(
+    *,
+    token_hash: str,
+    conv_id: str | None,
+    conv_db_url: str,
+    persona: str,
+    turn_kwargs: dict[str, Any],
+) -> tuple[str | None, dict[str, Any] | None]:
+    try:
+        with db_connect(conv_db_url) as conn:
+            with conn.transaction():
+                target_id = conv_id
+                if target_id is None:
+                    if persona not in DEMO_PERSONAS:
+                        raise _ConversationPersistError("unsupported conversation persona")
+                    created = conv_store.create_conversation(conn, token_hash, persona)
+                    target_id = created["conversation_id"]
+                updated = conv_store.append_turn(
+                    conn, target_id, token_hash, persona=persona, **turn_kwargs
+                )
+                if updated is None or target_id is None:
+                    raise _ConversationPersistError("turn was not appended")
+    except (psycopg.Error, _ConversationPersistError):
+        return conv_id, None
+    return target_id, updated
+
+
+def _request_diagnostics_for_storage(payload: dict[str, Any]) -> dict[str, Any]:
+    diag = dict(payload.get("diagnostics") or {})
+    basis = payload.get("basis") or {}
+    if isinstance(basis.get("revision_id"), int) and not isinstance(basis.get("revision_id"), bool):
+        diag["revision_id"] = basis["revision_id"]
+    if isinstance(basis.get("evidence_mode"), str):
+        diag["evidence_mode"] = basis["evidence_mode"]
+    if isinstance(payload.get("outcome"), str):
+        diag["outcome"] = payload["outcome"]
+    return diag
 
 
 @app.post("/ask")
@@ -311,30 +358,34 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
                 ) if value
             },
         }
-        # Persist the turn so the same conversation stays pending.
-        if conversation is not None and conv_id and token_hash and conv_db_url:
-            try:
-                with db_connect(conv_db_url) as conn:
-                    with conn.transaction():
-                        updated = conv_store.append_turn(
-                            conn, conv_id, token_hash,
-                            persona=demo_persona,
-                            user_content=body.question,
-                            assistant_content=message,
-                            citations=[],
-                            claims=payload["claims"],
-                            outcome="CLARIFICATION_NEEDED",
-                            complete=False,
-                            basis=payload["basis"],
-                            context=dict(prior_context or {}),
-                            pending_question=pending_question,
-                            pending_missing=pending_missing,
-                        )
-                if updated is not None:
-                    payload["conversation"] = updated
-            except psycopg.Error:
+        # Persist only when an existing conversation or a session token is present; creation is atomic with the turn.
+        if token_hash and conv_db_url and (conversation is not None or demo_persona in DEMO_PERSONAS):
+            saved_id, updated = _persist_turn_atomic(
+                token_hash=token_hash,
+                conv_id=conv_id,
+                conv_db_url=conv_db_url,
+                persona=demo_persona,
+                turn_kwargs={
+                    "user_content": body.question,
+                    "assistant_content": message,
+                    "citations": [],
+                    "claims": payload["claims"],
+                    "outcome": "CLARIFICATION_NEEDED",
+                    "complete": False,
+                    "basis": payload["basis"],
+                    "context": dict(prior_context or {}),
+                    "pending_question": pending_question,
+                    "pending_missing": pending_missing,
+                    "diagnostics": _request_diagnostics_for_storage(payload),
+                },
+            )
+            if updated is not None:
+                payload["conversation"] = updated
+            else:
                 payload["conversation_warning"] = "Conversation could not be saved; retry if you need to reopen it later."
-        payload["conversation_id"] = conv_id
+            payload["conversation_id"] = saved_id
+        else:
+            payload["conversation_id"] = conv_id
         return JSONResponse(status_code=200, content=payload)
 
     inferred = infer_context(body.question, prior_context,
@@ -474,7 +525,7 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
         payload["diagnostics"]["stages"] = [{"stage": s["stage"], "status": s["status"], "duration_ms": s.get("duration_ms",0), "detail": {"redacted": "hidden_by_policy"}} for s in trace]
         payload["diagnostics"]["access"] = "no_discover_redacted"
 
-    if conversation is not None and conv_id and token_hash and conv_db_url:
+    if token_hash and conv_db_url and (conversation is not None or demo_persona in DEMO_PERSONAS):
         stored_context = dict(prior_context or {})
         for key, value in (("service_id", service_id), ("incident_id", incident_id),
                            ("event_time", event_time), ("action_time", action_time),
@@ -505,28 +556,32 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
                 if label not in seen_cites:
                     seen_cites.add(label)
                     stored_citations.append(cit)
-        try:
-            with db_connect(conv_db_url) as conn:
-                with conn.transaction():
-                    updated = conv_store.append_turn(
-                        conn, conv_id, token_hash,
-                        persona=demo_persona,
-                        user_content=body.question,
-                        assistant_content=assistant_content,
-                        citations=stored_citations,
-                        claims=payload.get("claims", []),
-                        outcome=resp.outcome.value,
-                        complete=bool(payload.get("complete")),
-                        basis=payload.get("basis", {}),
-                        context=stored_context,
-                        pending_question=next_pending_question,
-                        pending_missing=missing,
-                    )
-            if updated is not None:
-                payload["conversation"] = updated
-        except psycopg.Error:
+        saved_id, updated = _persist_turn_atomic(
+            token_hash=token_hash,
+            conv_id=conv_id,
+            conv_db_url=conv_db_url,
+            persona=demo_persona,
+            turn_kwargs={
+                "user_content": body.question,
+                "assistant_content": assistant_content,
+                "citations": stored_citations,
+                "claims": payload.get("claims", []),
+                "outcome": resp.outcome.value,
+                "complete": bool(payload.get("complete")),
+                "basis": payload.get("basis", {}),
+                "context": stored_context,
+                "pending_question": next_pending_question,
+                "pending_missing": missing,
+                "diagnostics": _request_diagnostics_for_storage(payload),
+            },
+        )
+        if updated is not None:
+            payload["conversation"] = updated
+        else:
             payload["conversation_warning"] = "Conversation could not be saved; retry if you need to reopen it later."
-    payload["conversation_id"] = conv_id
+        payload["conversation_id"] = saved_id
+    else:
+        payload["conversation_id"] = conv_id
 
     _log_event(request_id, resp.outcome.value, status, duration_ms, trace, demo_persona)
     telemetry.record({
@@ -570,6 +625,10 @@ h1{font-size:26px;margin:0 0 4px}
 .conversation-item:hover{background:#f4f8ff}
 .conversation-item.active{border-color:#9abbf0;background:#f0f6ff}
 .conversation-item-meta{font-size:11px;color:var(--muted);margin-top:3px}
+.conversation-item-preview{font-size:12px;color:#3c4c60;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.answer-diagnostics{margin-top:8px;font-size:12px;color:var(--muted)}
+.answer-diagnostics summary{font-weight:600;font-size:12px}
+.answer-diagnostics pre{max-height:200px;margin:6px 0 0}
 .evidence-dialog{width:min(680px,calc(100% - 24px));max-height:min(85dvh,800px);border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:0 20px 70px #14233b55}
 .evidence-dialog::backdrop{background:#14233b99}
 .evidence-dialog-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -629,7 +688,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:#f6f8fa;padding:12px;b
 
   <div class="grid">
     <section class="card chat-card" aria-label="Incident conversation">
-      <div class="chat-heading row" style="justify-content:space-between"><h2 style="margin:0">Conversation</h2><span id="outcome" class="badge neutral">Ready</span></div>
+      <div class="chat-heading row" style="justify-content:space-between"><h2 style="margin:0">Conversation</h2><div class="row"><span id="restoringStatus" class="hint" role="status" aria-live="polite"></span><span id="outcome" class="badge neutral">Ready</span></div></div>
       <div id="chatBody" class="chat-body" role="log" aria-label="Conversation" aria-live="polite">
       <div id="answerEmpty" class="empty-state">Ask a question to see a short answer with precise, permitted citations.</div>
       <div id="claims" class="chat-thread"></div>
@@ -649,17 +708,24 @@ pre{white-space:pre-wrap;word-break:break-word;background:#f6f8fa;padding:12px;b
     <p class="hint" id="evidenceHint">Evidence for the selected citation.</p><div id="evidenceEmpty" class="empty-state">No evidence selected.</div>
     <div id="citation-detail" class="evidence-box"></div>
   </dialog>
-  <details class="card secondary" id="historySection"><summary>Earlier conversations on this browser</summary><p class="hint" id="conversationStatus">Loading saved conversations...</p><div id="conversationList"></div><p class="hint">Conversations are saved in the demo database for this anonymous browser session only. They are not user accounts or authenticated history; any holder of this browser's session token can reopen them. Use the simulated role selector to see how access differs.</p></details>
+  <details class="card secondary" id="historySection">
+    <summary>Earlier conversations for the selected view</summary>
+    <p class="hint" id="historyScopeNote">History is shown only for the selected simulated view.</p>
+    <p class="hint" id="conversationStatus">Loading saved conversations...</p>
+    <div id="conversationList"></div>
+    <p class="hint">History is scoped to this anonymous browser session and the currently selected simulated role. Conversations from other simulated roles are not listed or reopened here, and unsent new-question screens are not saved. Switching roles starts a fresh question for that view without deleting saved rows. This is not user authentication.</p>
+  </details>
   <div class="grid secondary">
     <details class="card">
       <summary>How this answer was reached</summary>
+      <p class="hint">Per-request diagnostics for one answer (latest live answer or last selected saved answer). Each answer bubble also keeps its own collapsible diagnostics.</p>
       <p class="hint">Request ID: <code id="requestId">-</code></p>
       <p class="hint" id="snapshotLine">No request yet.</p>
       <pre id="diagnostics">No diagnostics yet.</pre>
     </details>
 
     <details class="card">
-      <summary>Demo metrics (this server instance)</summary>
+      <summary>Aggregate demo metrics (this server instance, selected persona - not per-answer)</summary>
       <p class="hint" id="dashboardScope">Loading metrics for the selected persona...</p>
       <div id="dashboard"></div>
     </details>
@@ -678,6 +744,23 @@ function readableUtc(value) {
   const mm = String(d.getUTCMinutes()).padStart(2, '0');
   return hh + ':' + mm + (d.getUTCHours() < 12 ? ' a.m.' : ' p.m.') + ' UTC on ' + d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear();
 }
+
+function readableUtcSeconds(value) {
+  if (!value) return 'unknown time';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  const hh = d.getUTCHours() % 12 || 12;
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  const ss = String(d.getUTCSeconds()).padStart(2, '0');
+  return hh + ':' + mm + ':' + ss + (d.getUTCHours() < 12 ? ' a.m.' : ' p.m.') + ' UTC on ' + d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear();
+}
+
+const PERSONA_LABELS = {
+  on_call_engineer: 'On-call engineer',
+  discover_only_engineer: 'Discover-only engineer',
+  public: 'Public',
+  security_reviewer: 'Security reviewer'
+};
 
 function setBadge(text, cls) {
   const badge = $('outcome');
@@ -759,6 +842,9 @@ let pending = null;
 let knownContext = {};
 let activeConversationId = null;
 let activePersona = $('demo_persona').value;
+let listRequestSeq = 0;
+let historyButtons = [];
+let restoring = false;
 const SESSION_KEY = 'incident-desk-demo-session-v1';
 const LEGACY_HISTORY_KEY = 'incident-desk-demo-questions-v1';
 const ACTIVE_KEY = 'incident-desk-demo-active-v1';
@@ -858,30 +944,51 @@ function renderClaimsInto(container, claims, fallbackContent, fallbackCitations)
   return evidenceNumber;
 }
 
+function setRestoringState(active, label) {
+  restoring = Boolean(active);
+  $('restoringStatus').textContent = restoring ? (label || 'Restoring...') : '';
+  $('askBtn').disabled = restoring;
+  $('chatBody').setAttribute('aria-busy', restoring ? 'true' : 'false');
+}
+
 function showConversations(items) {
   const root = $('conversationList');
   root.replaceChildren();
-  if (!items.length) {
+  historyButtons = [];
+  const persona = currentPersona();
+  if ($('historyScopeNote')) {
+    $('historyScopeNote').textContent = 'History for selected view: ' + (PERSONA_LABELS[persona] || persona) + '. Only conversations saved under this simulated view in this browser session are listed; other views are not mixed in.';
+  }
+  const visible = (items || []).filter(item => item && item.conversation_id && Number(item.message_count || 0) > 0);
+  if (!visible.length) {
     const empty = document.createElement('p');
     empty.className = 'hint';
-    empty.textContent = 'No saved conversations for this simulated role yet.';
+    empty.textContent = 'No saved conversations for this selected view yet. A conversation appears here after a message is answered and saved.';
     root.appendChild(empty);
-    $('conversationStatus').textContent = 'Saved for this anonymous browser session only.';
+    $('conversationStatus').textContent = 'Unsent new-question screens are not saved. History is scoped to the selected simulated view.';
     return;
   }
-  $('conversationStatus').textContent = 'Choose a conversation to reopen its messages and citations.';
-  for (const item of items) {
+  $('conversationStatus').textContent = 'Choose a conversation for this view to reopen its own messages, citations and diagnostics.';
+  for (const item of visible) {
     const button = document.createElement('button');
     button.type = 'button';
+    button.setAttribute('data-conversation-id', item.conversation_id);
     button.className = 'conversation-item' + (item.conversation_id === activeConversationId ? ' active' : '');
     const title = document.createElement('div');
     title.textContent = item.first_question;
     const meta = document.createElement('div');
     meta.className = 'conversation-item-meta';
-    meta.textContent = (item.message_count || 0) + ' messages · ' + (item.pending_missing ? 'awaiting a detail · ' : '') + (item.updated_at ? readableUtc(item.updated_at) : '');
+    meta.textContent = (item.message_count || 0) + ' messages · ' + (item.pending_missing ? 'awaiting a detail · ' : '') + 'updated ' + readableUtcSeconds(item.updated_at) + ' · created ' + readableUtcSeconds(item.created_at);
     button.appendChild(title);
     button.appendChild(meta);
+    if (item.preview) {
+      const previewEl = document.createElement('div');
+      previewEl.className = 'conversation-item-preview';
+      previewEl.textContent = 'Latest: ' + item.preview;
+      button.appendChild(previewEl);
+    }
     button.addEventListener('click', () => reopenConversation(item.conversation_id));
+    historyButtons.push({id: item.conversation_id, el: button});
     root.appendChild(button);
   }
 }
@@ -890,50 +997,66 @@ async function refreshConversationList() {
   if (!sessionToken()) return;
   const persona = currentPersona();
   const gen = generation;
+  const seq = ++listRequestSeq;
   try {
     const r = await fetch('/conversations?persona=' + encodeURIComponent(persona), {headers: sessionHeaders()});
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const data = await r.json();
-    if (gen !== generation || persona !== currentPersona()) return;
+    if (gen !== generation || seq !== listRequestSeq || persona !== currentPersona()) return;
     showConversations(data.conversations || []);
   } catch (e) {
-    if (gen === generation && persona === currentPersona()) {
-      $('conversationStatus').textContent = 'Saved conversations are unavailable right now.';
+    if (gen === generation && seq === listRequestSeq && persona === currentPersona()) {
+      $('conversationStatus').textContent = 'Saved conversations are unavailable right now; you can still ask a question.';
       $('conversationList').replaceChildren();
+      historyButtons = [];
     }
   }
 }
 
-let conversationCreatePromise = null;
-async function startNewConversation(message) {
-  if (conversationCreatePromise) return conversationCreatePromise;
-  const persona = currentPersona();
-  const gen = generation;
-  if (!sessionToken()) return;
-  conversationCreatePromise = (async () => {
-  try {
-    const r = await fetch('/conversations', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json', ...sessionHeaders()},
-      body: JSON.stringify({persona: persona})
-    });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const data = await r.json();
-    if (gen !== generation || persona !== currentPersona()) return;
-    activeConversationId = data.conversation_id;
-    activePersona = persona;
-    rememberActiveConversation(activeConversationId, persona);
-    if (message) $('answerEmpty').textContent = message;
-    await refreshConversationList();
-  } catch (e) {
-    if (gen === generation) {
-      activeConversationId = null;
-      rememberActiveConversation(null, persona);
-      $('conversationStatus').textContent = 'Conversation saving is unavailable; questions still work without saved history.';
-    }
+function startNewConversation(message) {
+  setRestoringState(false);
+  activeConversationId = null;
+  activePersona = currentPersona();
+  rememberActiveConversation(null, activePersona);
+  pending = null;
+  knownContext = {};
+  for (const entry of historyButtons) {
+    entry.el.className = 'conversation-item';
   }
-  })();
-  try { return await conversationCreatePromise; } finally { conversationCreatePromise = null; }
+  resetAnswer(message || 'Ask a question to see a short answer with precise, permitted citations.');
+}
+
+function messageDiagnosticsObject(msg) {
+  const basis = (msg && msg.basis) || {};
+  const rawDiag = (msg && msg.diagnostics && typeof msg.diagnostics === 'object') ? msg.diagnostics : {};
+  const hasStoredDiag = Object.keys(rawDiag).length > 0;
+  const out = {
+    scope: 'per_answer_request',
+    message_seq: msg && msg.seq != null ? msg.seq : null,
+    request_id: rawDiag.request_id || null,
+    duration_ms: rawDiag.duration_ms != null ? rawDiag.duration_ms : null,
+    revision_id: rawDiag.revision_id != null ? rawDiag.revision_id : (basis.revision_id || null),
+    stages: Array.isArray(rawDiag.stages) ? rawDiag.stages : [],
+    visibility_note: rawDiag.visibility_note || 'Diagnostics are synthetic/access-filtered; raw question text is not logged.'
+  };
+  if (rawDiag.access) out.access = rawDiag.access;
+  if (rawDiag.evidence_mode) out.evidence_mode = rawDiag.evidence_mode;
+  if (!hasStoredDiag) {
+    out.note = 'Stored per-request diagnostics were not recorded for this message; only its saved answer basis is shown.';
+  }
+  return out;
+}
+
+function appendMessageDiagnostics(bubble, msg) {
+  const details = document.createElement('details');
+  details.className = 'answer-diagnostics';
+  const summary = document.createElement('summary');
+  summary.textContent = 'Answer diagnostics (this response only)';
+  const pre = document.createElement('pre');
+  pre.textContent = JSON.stringify(messageDiagnosticsObject(msg), null, 2);
+  details.appendChild(summary);
+  details.appendChild(pre);
+  bubble.appendChild(details);
 }
 
 function renderStoredMessages(conversation) {
@@ -951,6 +1074,7 @@ function renderStoredMessages(conversation) {
       note.textContent = msg.complete ? 'Complete answer · ' : 'Incomplete or needs clarification · ';
       note.textContent += OUTCOME_LABELS[msg.outcome] || 'Could not answer';
       bubble.appendChild(note);
+      appendMessageDiagnostics(bubble, msg);
     }
     claimsRoot.appendChild(bubble);
   }
@@ -962,7 +1086,7 @@ function renderStoredMessages(conversation) {
     $('snapshotLine').textContent = basis.revision_id
       ? 'Evidence: published revision ' + basis.revision_id + (basis.as_known_at ? ', as known at ' + readableUtc(basis.as_known_at) : '')
       : 'Saved answer';
-    $('diagnostics').textContent = JSON.stringify({conversation_id: conversation.conversation_id, basis: basis}, null, 2);
+    $('diagnostics').textContent = JSON.stringify(Object.assign({conversation_id: conversation.conversation_id, basis: basis}, messageDiagnosticsObject(lastAssistant)), null, 2);
   }
   pending = conversation.pending_question ? {question: conversation.pending_question, missing: conversation.pending_missing} : null;
   knownContext = conversation.context || {};
@@ -973,18 +1097,42 @@ async function reopenConversation(conversationId) {
   invalidateConversation();
   const gen = generation;
   const persona = currentPersona();
+  const controller = new AbortController();
+  activeRequest = controller;
+  activeConversationId = null;
+  rememberActiveConversation(null, persona);
+  resetAnswer('Loading saved conversation...');
+  setRestoringState(true, 'Opening saved conversation...');
+  setBadge('Loading...', 'neutral');
   try {
-    const r = await fetch('/conversations/' + encodeURIComponent(conversationId) + '?persona=' + encodeURIComponent(persona), {headers: sessionHeaders()});
-    if (!r.ok) return;
+    const r = await fetch('/conversations/' + encodeURIComponent(conversationId) + '?persona=' + encodeURIComponent(persona), {headers: sessionHeaders(), signal: controller.signal});
+    if (gen !== generation || persona !== currentPersona()) return;
+    if (!r.ok) {
+      startNewConversation('This conversation is not available for the selected view. Ask a new question or choose another saved conversation.');
+      await refreshConversationList();
+      return;
+    }
     const conversation = await r.json();
     if (gen !== generation || persona !== currentPersona()) return;
+    if (conversation.conversation_id !== conversationId || conversation.persona !== persona) {
+      startNewConversation('This conversation is not available for the selected view. Ask a new question or choose another saved conversation.');
+      await refreshConversationList();
+      return;
+    }
     activeConversationId = conversation.conversation_id;
     activePersona = persona;
     rememberActiveConversation(activeConversationId, persona);
     renderStoredMessages(conversation);
     await refreshConversationList();
   } catch (e) {
-    renderError(0, {error: 'network_error', detail: 'Could not reopen this conversation.'});
+    if (gen !== generation || persona !== currentPersona() || e.name === 'AbortError') return;
+    startNewConversation('Ask a question to see a short answer with precise, permitted citations.');
+    $('conversationStatus').textContent = 'Could not reopen that saved conversation right now.';
+  } finally {
+    if (gen === generation && persona === currentPersona()) {
+      if (activeRequest === controller) activeRequest = null;
+      setRestoringState(false);
+    }
   }
 }
 
@@ -1047,10 +1195,12 @@ function render(data, status) {
     unresolvedRoot.appendChild(list);
   }
   assistant.appendChild(unresolvedRoot);
+  appendMessageDiagnostics(assistant, {diagnostics: data.diagnostics || {}, basis: basis});
   claimsRoot.appendChild(assistant);
   $('chatBody').scrollTop = $('chatBody').scrollHeight;
 
   $('diagnostics').textContent = JSON.stringify({
+    scope: 'per_answer_request',
     request_id: data.request_id,
     basis: basis,
     diagnostics: data.diagnostics,
@@ -1225,8 +1375,10 @@ let generation = 0;
 let activeRequest = null;
 function invalidateConversation() {
   generation++;
+  listRequestSeq++;
   if (activeRequest) activeRequest.abort();
   activeRequest = null;
+  setRestoringState(false);
   $('askBtn').disabled = false;
   $('askBtn').textContent = 'Send';
   pending = null;
@@ -1236,6 +1388,7 @@ function invalidateConversation() {
 
 async function ask() {
   const btn = $('askBtn');
+  if (btn.disabled || restoring) return;
   const message = $('question').value.trim();
   if (!message) { $('question').focus(); return; }
   const pendingAtSend = pending;
@@ -1254,9 +1407,6 @@ async function ask() {
   userMessage.textContent = message;
   $('claims').appendChild(userMessage);
   $('question').value = '';
-
-  if (!activeConversationId && sessionToken()) await startNewConversation();
-  if (generationAtSend !== generation || personaAtSend !== currentPersona()) return;
 
   const body = {
     question: message,
@@ -1281,6 +1431,9 @@ async function ask() {
     if (!r.ok) {
       renderError(r.status, data);
     } else {
+      activeConversationId = data.conversation_id || null;
+      activePersona = personaAtSend;
+      rememberActiveConversation(activeConversationId, activePersona);
       knownContext = data.conversation_context || knownContext;
       const missing = (data.unresolved || []).find(x => x.missing);
       pending = missing ? {question: activeQuestion, missing: missing.missing} : null;
@@ -1307,43 +1460,52 @@ $('question').addEventListener('keydown', (event) => {
 });
 $('newBtn').addEventListener('click', () => {
   invalidateConversation();
-  rememberActiveConversation(null, currentPersona());
-  activeConversationId = null;
-  resetAnswer();
-  startNewConversation();
+  startNewConversation('New question for the selected view. Unsent screens are not saved to history.');
+  refreshConversationList();
   $('question').focus();
 });
 $('demo_persona').addEventListener('change', () => {
   invalidateConversation();
-  rememberActiveConversation(null, currentPersona());
-  activeConversationId = null;
-  activePersona = currentPersona();
-  resetAnswer('View changed. The previous answer, metadata and evidence were cleared for the selected persona.');
+  const persona = currentPersona();
+  startNewConversation('View changed to ' + (PERSONA_LABELS[persona] || persona) + '. Previous messages, citations and diagnostics were cleared.');
+  $('conversationList').replaceChildren();
+  historyButtons = [];
+  $('conversationStatus').textContent = 'Loading saved conversations for ' + (PERSONA_LABELS[persona] || persona) + '...';
   loadMetrics();
-  startNewConversation('View changed. Ask a question for the selected persona.');
   refreshConversationList();
 });
 
 async function initConversation() {
   const token = sessionToken();
-  if (!token) return;
+  if (!token) {
+    startNewConversation();
+    return;
+  }
   const persona = currentPersona();
   const gen = generation;
+  setRestoringState(true, 'Loading saved conversations...');
+  $('conversationStatus').textContent = 'Loading saved conversations for the selected view...';
   try {
     const r = await fetch('/conversations?persona=' + encodeURIComponent(persona), {headers: sessionHeaders()});
+    if (gen !== generation || persona !== currentPersona()) return;
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const data = await r.json();
     if (gen !== generation || persona !== currentPersona()) return;
     const items = data.conversations || [];
+    showConversations(items);
     const saved = rememberedActive(token);
-    const target = items.find(i => saved && i.conversation_id === saved.conversation_id && (!saved.persona || saved.persona === persona)) || items[0];
+    const target = saved && (!saved.persona || saved.persona === persona)
+      ? items.find(i => i.conversation_id === saved.conversation_id && Number(i.message_count || 0) > 0)
+      : null;
     if (target) {
       await reopenConversation(target.conversation_id);
     } else {
-      await startNewConversation();
+      startNewConversation(saved ? 'The previously active conversation is no longer available for this view; starting a new question.' : undefined);
     }
   } catch (e) {
-    if (gen === generation && persona === currentPersona()) await startNewConversation();
+    if (gen !== generation || persona !== currentPersona()) return;
+    $('conversationStatus').textContent = 'Saved conversations are unavailable right now; you can still ask a question.';
+    startNewConversation('Saved history could not be loaded. You can ask a new question without saved history.');
   }
 }
 initConversation();

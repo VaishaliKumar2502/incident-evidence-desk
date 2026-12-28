@@ -438,7 +438,11 @@ def _interpret_db_question(req: AskRequest) -> list[DBTask]:
         k in q
         for k in ("may i", "can i", "approved", "authorize", "authorised", "authorization", "permission", "approval")
     )
-    asks_dependencies = any(k in q for k in ("which services does", "depend on", "upstream systems", "upstream dependency leads", "dependency edges"))
+    asks_dependencies = any(k in q for k in (
+        "which services does", "depend on", "depends on", "dependenc",
+        "upstream systems", "upstream dependency leads", "downstream services",
+        "dependency edges", "services affected by",
+    ))
 
     if asks_alerts:
         tasks.append(DBTask("alerts"))
@@ -937,7 +941,7 @@ def _dependencies_claim(req: AskRequest, records: list[EvidenceRecord]) -> list[
         relevant,
         claim_type="dependency_impact",
         times={},
-        generic_text=f"No accessible dependency evidence found for {service}.",
+        generic_text=f"The permitted evidence for this view does not establish a relevant dependency relationship for {service}.",
     )
     if gate is not None:
         return [gate]
@@ -947,7 +951,8 @@ def _dependencies_claim(req: AskRequest, records: list[EvidenceRecord]) -> list[
             if row.get("from_service") == service or row.get("to_service") == service:
                 pairs.append((rec, row))
     if not pairs:
-        return [Claim("dependency_impact", Outcome.INSUFFICIENT_EVIDENCE, f"No accessible dependency evidence found for {service}.", [], {}, {})]
+        no_edge_text = f"The permitted evidence for this view does not establish a relevant dependency relationship for {service} in the published dependency map."
+        return [Claim("dependency_impact", Outcome.INSUFFICIENT_EVIDENCE, no_edge_text, [], {}, {"established": False}, display_text=no_edge_text)]
     upstream: list[str] = []
     downstream: list[str] = []
     inputs: list[str] = []
@@ -964,12 +969,69 @@ def _dependencies_claim(req: AskRequest, records: list[EvidenceRecord]) -> list[
     elif "which services does" in q and "depend on" in q:
         text = f"{cap_first(service)} depends on {' and '.join(upstream)} (upstream) and feeds {', '.join(downstream)}; {'/'.join(inputs)} provide upstream inputs. Dependency edges are investigation leads, not root-cause proof."
     else:
-        parts = [f"{cap_first(service)} depends on {' and '.join(upstream)} (upstream)"]
-        if downstream:
-            parts.append(f"feeds {', '.join(downstream)}")
-        if inputs:
-            parts.append(f"{'/'.join(inputs)} provide upstream inputs")
-        text = " and ".join(parts) + ". Dependency edges are investigation leads, not root-cause proof."
+        up_items: list[str] = []
+        in_items: list[str] = []
+        down_items: list[str] = []
+        relationships: list[dict[str, Any]] = []
+        used_cites: list[Citation] = []
+        seen_rel: set[tuple[str, str, str]] = set()
+
+        def add_item(bucket: list[str], other: str, row: dict[str, Any], rec: EvidenceRecord) -> None:
+            key = (str(row.get("from_service")), str(row.get("to_service")), str(row.get("direction")))
+            if key in seen_rel:
+                return
+            seen_rel.add(key)
+            rel = str(row.get("relation") or "related").replace("_", " ")
+            bucket.append(f"{other} ({rel})")
+            cit = _citation(rec, "edge")
+            if cit is not None:
+                used_cites.append(cit)
+                relationships.append({
+                    "from_service": row.get("from_service"),
+                    "to_service": row.get("to_service"),
+                    "direction": row.get("direction"),
+                    "relation": row.get("relation"),
+                    "citation": cit.label(),
+                })
+
+        for rec, row in pairs:
+            if row.get("from_service") == service and row.get("direction") == "upstream":
+                add_item(up_items, row["to_service"], row, rec)
+            elif row.get("from_service") == service and row.get("direction") == "downstream":
+                add_item(down_items, row["to_service"], row, rec)
+            elif row.get("to_service") == service and row.get("direction") == "upstream":
+                add_item(in_items, row["from_service"], row, rec)
+
+        clauses: list[str] = []
+        if up_items:
+            clauses.append(f"{cap_first(service)} depends on {' and '.join(up_items)} (upstream dependencies of {service})")
+        else:
+            clauses.append(f"no upstream dependency of {service} is recorded in the permitted dependency map")
+        if down_items:
+            clauses.append(f"what depends on {service}'s output (downstream consumers {service} feeds) is {' and '.join(down_items)} - these are the downstream services that could be affected if {service} degrades")
+        if in_items:
+            clauses.append(f"upstream inputs to {service} come from {' and '.join(in_items)}")
+        text = (
+            f"Published dependency relationships for {service}: "
+            + "; ".join(clauses)
+            + ". These dependency edges show potential impact paths and investigation leads, not observed service failures or proven root cause; permitted dependency evidence alone does not establish that any named service is failing or caused the incident."
+        )
+        return [Claim(
+            "dependency_impact",
+            Outcome.ANSWERED,
+            text,
+            _dedupe_citations(used_cites),
+            {},
+            {
+                "edge_count": len(relationships),
+                "upstream": upstream,
+                "downstream": downstream,
+                "inputs": inputs,
+                "relationships": relationships,
+                "potential_impact_only": True,
+            },
+            display_text=text,
+        )]
     return [Claim(
         "dependency_impact",
         Outcome.ANSWERED,

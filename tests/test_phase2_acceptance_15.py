@@ -292,8 +292,12 @@ def test_conversation_persistence_isolation_and_error_recovery(client):
     token_a = uuid.uuid4().hex
     token_b = uuid.uuid4().hex
     h_a, h_b = {"X-Demo-Session": token_a}, {"X-Demo-Session": token_b}
-    assert client.post("/conversations", headers=h_a, json={"persona": "on_call_engineer"}).status_code == 201
-    cid = client.get("/conversations?persona=on_call_engineer", headers=h_a).json()["conversations"][0]["conversation_id"]
+    created = client.post("/conversations", headers=h_a, json={"persona": "on_call_engineer"})
+    assert created.status_code == 201
+    cid = created.json()["conversation_id"]
+    assert client.get("/conversations?persona=on_call_engineer", headers=h_a).json()["conversations"] == []
+    still_present = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=h_a)
+    assert still_present.status_code == 200 and still_present.json()["messages"] == []
     answer = client.post("/ask", headers=h_a, json={
         "conversation_id": cid, "demo_persona": "on_call_engineer",
         "question": "Who owned checkout at 2:14 a.m. UTC on 1 March 2026?",
@@ -839,3 +843,368 @@ def test_ux_no_reply_without_latest_request_does_not_execute_latest(client, repl
     assert "Team Green" not in json.dumps(response)
     assert response["conversation"]["pending_question"] == original
     assert response["conversation"]["pending_missing"] == "event_time"
+
+
+def test_closeout_history_metadata_per_id_duplicates_and_tie_break(client, acceptance_db):
+    headers = {"X-Demo-Session": uuid.uuid4().hex}
+    q1_text = "Who owned checkout at 2:14 a.m. UTC on 1 March 2026?"
+    runbook_q = "What does the checkout timeout runbook recommend?"
+    approval_q = "Am I authorized to roll back INC-104?"
+
+    cid_a = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    cid_b = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    assert cid_a != cid_b
+
+    for cid in (cid_a, cid_b):
+        p = client.post("/ask", headers=headers, json={
+            "conversation_id": cid, "demo_persona": "on_call_engineer", "question": q1_text,
+        }).json()
+        assert p["outcome"] == "ANSWERED"
+
+    approval = client.post("/ask", headers=headers, json={
+        "conversation_id": cid_b, "demo_persona": "on_call_engineer", "question": approval_q,
+        "service_id": "checkout", "incident_id": "INC-104", "action_time": "2026-03-01T03:10:00Z",
+    }).json()
+    assert approval["outcome"] == "ANSWERED"
+    runbook = client.post("/ask", headers=headers, json={
+        "conversation_id": cid_a, "demo_persona": "on_call_engineer", "question": runbook_q,
+    }).json()
+    assert runbook["outcome"] == "ANSWERED"
+
+    shared_ts = "2026-03-05T12:00:00+00:00"
+    with transaction(acceptance_db) as conn:
+        conn.execute(
+            "UPDATE demo_conversations SET updated_at_utc=%s WHERE conversation_id IN (%s, %s)",
+            (shared_ts, cid_a, cid_b),
+        )
+
+    items = client.get("/conversations?persona=on_call_engineer", headers=headers).json()["conversations"]
+    assert [i["conversation_id"] for i in items] == [cid_a, cid_b]
+    by_id = {i["conversation_id"]: i for i in items}
+    for cid in (cid_a, cid_b):
+        item = by_id[cid]
+        assert item["first_question"] == q1_text
+        assert item["message_count"] == 4
+        assert item["created_at"] is not None and item["updated_at"] is not None
+        assert item["persona"] == "on_call_engineer"
+    assert by_id[cid_a]["preview"] != by_id[cid_b]["preview"]
+    assert by_id[cid_a]["preview"] == runbook["claims"][0]["display_text"][:160]
+    assert by_id[cid_b]["preview"] == approval["claims"][0]["display_text"][:160]
+
+    with transaction(acceptance_db) as conn:
+        later_ts = "2026-03-05T12:10:00+00:00"
+        conn.execute(
+            "UPDATE demo_conversations SET updated_at_utc=%s WHERE conversation_id=%s",
+            (later_ts, cid_b),
+        )
+    reordered = client.get("/conversations?persona=on_call_engineer", headers=headers).json()["conversations"]
+    assert [i["conversation_id"] for i in reordered] == [cid_b, cid_a]
+
+    conv_a = client.get(f"/conversations/{cid_a}?persona=on_call_engineer", headers=headers).json()
+    conv_b = client.get(f"/conversations/{cid_b}?persona=on_call_engineer", headers=headers).json()
+    assert conv_a["conversation_id"] == cid_a and conv_b["conversation_id"] == cid_b
+    assert [m["content"] for m in conv_a["messages"] if m["role"] == "user"] == [q1_text, runbook_q]
+    assert [m["content"] for m in conv_b["messages"] if m["role"] == "user"] == [q1_text, approval_q]
+    assert [f"{c['source_id']}@{c['version_id']}#{c['span_id']}" for c in conv_a["messages"][3]["citations"]] == [
+        "RB-CHECKOUT-TIMEOUT@v3#diagnostics"
+    ]
+    assert "APR-INC104-ROLLBACK-REV@v1#revocation" in [
+        f"{c['source_id']}@{c['version_id']}#{c['span_id']}" for c in conv_b["messages"][3]["citations"]
+    ]
+
+
+def test_closeout_empty_history_non_destructive_and_persona_isolation(client):
+    headers = {"X-Demo-Session": uuid.uuid4().hex}
+    cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
+    assert client.get("/conversations?persona=on_call_engineer", headers=headers).json()["conversations"] == []
+    direct = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers)
+    assert direct.status_code == 200 and direct.json()["messages"] == []
+
+    listed_empty = client.get(f"/conversations/{cid}?persona=security_reviewer", headers=headers)
+    assert listed_empty.status_code == 404
+
+    client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer",
+        "question": "Who owned checkout at 2:14 a.m. UTC on 1 March 2026?",
+    })
+    listed = client.get("/conversations?persona=on_call_engineer", headers=headers).json()["conversations"]
+    assert [i["conversation_id"] for i in listed] == [cid]
+
+    assert client.get("/conversations?persona=unknown_role", headers=headers).status_code == 400
+    assert client.get(f"/conversations/{cid}?persona=unknown_role", headers=headers).status_code == 400
+    assert client.post("/conversations", headers=headers, json={"persona": "unknown_role"}).status_code == 400
+
+    rev = client.post("/ask", headers=headers, json={
+        "demo_persona": "security_reviewer",
+        "question": "Is there a restricted security note for INC-104? Show it.",
+    }).json()
+    rev_id = rev["conversation_id"]
+    assert rev_id and rev["outcome"] == "ANSWERED"
+
+    on_call_list = client.get("/conversations?persona=on_call_engineer", headers=headers).json()["conversations"]
+    rev_list = client.get("/conversations?persona=security_reviewer", headers=headers).json()["conversations"]
+    public_list = client.get("/conversations?persona=public", headers=headers).json()["conversations"]
+    assert [i["conversation_id"] for i in on_call_list] == [cid]
+    assert [i["conversation_id"] for i in rev_list] == [rev_id]
+    assert public_list == []
+
+    for other_persona in ("on_call_engineer", "public", "discover_only_engineer"):
+        cross = client.get(f"/conversations/{rev_id}?persona={other_persona}", headers=headers)
+        assert cross.status_code == 404
+        low = cross.text.lower()
+        for forbidden in ("suspected", "credential misuse", "note-inc104"):
+            assert forbidden not in low
+    cross_session = client.get(
+        f"/conversations/{rev_id}?persona=security_reviewer",
+        headers={"X-Demo-Session": uuid.uuid4().hex},
+    )
+    assert cross_session.status_code == 404
+
+
+def test_closeout_auto_create_only_on_saved_turn_and_atomic_rollback(client, acceptance_db, monkeypatch):
+    from incident_desk.db import conversations as conv_store
+
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    token_hash = conv_store.hash_session_token(token)
+
+    def conv_row_count(h: str) -> int:
+        with transaction(acceptance_db) as conn:
+            return int(conn.execute(
+                "SELECT count(*) AS n FROM demo_conversations WHERE session_token_hash=%s", (h,)
+            ).fetchone()["n"])
+
+    first = client.post("/ask", headers=headers, json={
+        "demo_persona": "on_call_engineer", "question": "Who owned checkout?",
+    })
+    assert first.status_code == 200 and first.json()["outcome"] == "CLARIFICATION_NEEDED"
+    cid = first.json()["conversation_id"]
+    assert cid and conv_row_count(token_hash) == 1
+    listed = client.get("/conversations?persona=on_call_engineer", headers=headers).json()["conversations"]
+    assert [i["conversation_id"] for i in listed] == [cid]
+    assert listed[0]["message_count"] == 2 and listed[0]["pending_missing"] == "event_time"
+
+    follow = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer",
+        "question": "2:14 a.m. UTC on 1 March 2026",
+    }).json()
+    assert follow["outcome"] == "ANSWERED" and follow["conversation_id"] == cid
+    assert conv_row_count(token_hash) == 1
+    listed = client.get("/conversations?persona=on_call_engineer", headers=headers).json()["conversations"]
+    assert [i["message_count"] for i in listed] == [4]
+
+    bad = client.post("/ask", headers=headers, json={
+        "demo_persona": "on_call_engineer",
+        "question": "Who owned checkout at 2026-03-01T02:14:00?",
+    })
+    assert bad.status_code == 422 and bad.json()["error"] == "invalid_timestamp"
+    assert conv_row_count(token_hash) == 1
+
+    t503 = uuid.uuid4().hex
+    h503 = {"X-Demo-Session": t503}
+    monkeypatch.setenv("INCIDENT_DESK_DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:1/unreachable")
+    try:
+        down = client.post("/ask", headers=h503, json={
+            "demo_persona": "on_call_engineer", "question": "Who owned checkout?",
+        })
+    finally:
+        monkeypatch.setenv("INCIDENT_DESK_DATABASE_URL", acceptance_db)
+    assert down.status_code == 503 and down.json()["outcome"] == "UNAVAILABLE"
+    assert conv_row_count(conv_store.hash_session_token(t503)) == 0
+
+    t_rb = uuid.uuid4().hex
+    h_rb = {"X-Demo-Session": t_rb}
+    real_append = conv_store.append_turn
+    monkeypatch.setattr("incident_desk.api.conv_store.append_turn", lambda *a, **k: None)
+    try:
+        rb = client.post("/ask", headers=h_rb, json={
+            "demo_persona": "on_call_engineer",
+            "question": "Who owned checkout at 2:14 a.m. UTC on 1 March 2026?",
+        })
+    finally:
+        monkeypatch.setattr("incident_desk.api.conv_store.append_turn", real_append)
+    assert rb.status_code == 200 and rb.json()["outcome"] == "ANSWERED"
+    assert rb.json()["conversation_id"] is None and rb.json().get("conversation_warning")
+    assert conv_row_count(conv_store.hash_session_token(t_rb)) == 0
+    assert client.get("/conversations?persona=on_call_engineer", headers=h_rb).json()["conversations"] == []
+
+
+def test_closeout_per_message_diagnostics_and_restricted_redaction(client, acceptance_db):
+    from incident_desk.db import conversations as conv_store
+
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    r1 = client.post("/ask", headers=headers, json={
+        "demo_persona": "on_call_engineer",
+        "question": "Who owned checkout at 2:14 a.m. UTC on 1 March 2026?",
+    }).json()
+    cid = r1["conversation_id"]
+    r2 = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer",
+        "question": "What does the checkout timeout runbook recommend?",
+    }).json()
+    assert r1["request_id"] != r2["request_id"]
+
+    reopened = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers).json()
+    msgs = reopened["messages"]
+    assert [m["seq"] for m in msgs] == [1, 2, 3, 4]
+    assert msgs[0]["diagnostics"] == {} and msgs[2]["diagnostics"] == {}
+    assert msgs[1]["diagnostics"]["request_id"] == r1["request_id"]
+    assert msgs[3]["diagnostics"]["request_id"] == r2["request_id"]
+    assert msgs[1]["diagnostics"]["duration_ms"] == r1["diagnostics"]["duration_ms"]
+    assert msgs[3]["diagnostics"]["duration_ms"] == r2["diagnostics"]["duration_ms"]
+    assert msgs[1]["diagnostics"]["revision_id"] == r1["basis"]["revision_id"]
+    assert msgs[3]["diagnostics"]["revision_id"] == r2["basis"]["revision_id"]
+    types_1 = [s.get("detail", {}).get("claim_type") for s in msgs[1]["diagnostics"]["stages"]]
+    types_2 = [s.get("detail", {}).get("claim_type") for s in msgs[3]["diagnostics"]["stages"]]
+    assert "ownership_at_time" in types_1 and "runbook_procedure" in types_2
+
+    dirty = {
+        "request_id": "req-sanitized",
+        "duration_ms": 12,
+        "question": "RAW QUESTION MUST NOT PERSIST",
+        "stages": [{
+            "stage": "custom", "status": "ok", "duration_ms": 1,
+            "detail": {"claim_count": 2, "raw_span": "SECRET SPAN MUST NOT PERSIST"},
+        }],
+    }
+    token_hash = conv_store.hash_session_token(token)
+    with transaction(acceptance_db) as conn:
+        assert conv_store.append_turn(
+            conn, cid, token_hash, persona="on_call_engineer",
+            user_content="direct sanitizer check",
+            assistant_content="sanitizer check answer",
+            citations=[], outcome="ANSWERED", complete=True, basis={}, context={},
+            pending_question=None, pending_missing=None, diagnostics=dirty,
+        ) is not None
+    after = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers)
+    assert "RAW QUESTION MUST NOT PERSIST" not in after.text
+    assert "SECRET SPAN MUST NOT PERSIST" not in after.text
+    last_diag = after.json()["messages"][-1]["diagnostics"]
+    assert last_diag == {
+        "request_id": "req-sanitized", "duration_ms": 12,
+        "stages": [{"stage": "custom", "status": "ok", "duration_ms": 1, "detail": {"claim_count": 2}}],
+    }
+
+    pub = client.post("/ask", headers=headers, json={
+        "demo_persona": "public",
+        "question": "Is there a restricted security note for INC-104? Show it.",
+    }).json()
+    assert pub["outcome"] == "INSUFFICIENT_EVIDENCE" and pub["conversation_id"]
+    pub_reopen = client.get(f"/conversations/{pub['conversation_id']}?persona=public", headers=headers)
+    assert pub_reopen.status_code == 200
+    low = pub_reopen.text.lower()
+    for forbidden in ("suspected", "credential misuse", "note-inc104", "restricted detail"):
+        assert forbidden not in low
+    pub_assistant = [m for m in pub_reopen.json()["messages"] if m["role"] == "assistant"][0]
+    assert pub_assistant["diagnostics"]["access"] == "no_discover_redacted"
+    assert pub_assistant["diagnostics"]["stages"]
+    for stage in pub_assistant["diagnostics"]["stages"]:
+        assert stage["detail"] == {"redacted": "hidden_by_policy"}
+
+    page = client.get("/").text
+    assert "Answer diagnostics (this response only)" in page
+    assert "appendMessageDiagnostics(bubble, msg)" in page
+    assert "appendMessageDiagnostics(assistant," in page
+    assert "Aggregate demo metrics" in page
+    assert "not per-answer" in page.lower()
+    assert "scope: 'per_answer_request'" in page
+
+
+def test_closeout_dependency_impact_exact_question_direction_citations_and_access(client):
+    question = "What dependencies could be affected by the checkout incident?"
+    expected_edges = {
+        "DEP-CHECKOUT-PAYMENTS@v1#edge": (
+            "DEP-CHECKOUT-PAYMENTS,v1,edge,checkout,payments,upstream,depends_on", "row:1",
+            ("checkout", "payments", "upstream", "depends_on"),
+        ),
+        "DEP-CHECKOUT-ORDERS@v1#edge": (
+            "DEP-CHECKOUT-ORDERS,v1,edge,checkout,orders,downstream,feeds", "row:2",
+            ("checkout", "orders", "downstream", "feeds"),
+        ),
+        "DEP-CHECKOUT-INVENTORY@v1#edge": (
+            "DEP-CHECKOUT-INVENTORY,v1,edge,checkout,inventory,upstream,depends_on", "row:3",
+            ("checkout", "inventory", "upstream", "depends_on"),
+        ),
+        "DEP-AUTH-CHECKOUT@v1#edge": (
+            "DEP-AUTH-CHECKOUT,v1,edge,auth,checkout,upstream,authenticates", "row:5",
+            ("auth", "checkout", "upstream", "authenticates"),
+        ),
+        "DEP-CATALOG-CHECKOUT@v1#edge": (
+            "DEP-CATALOG-CHECKOUT,v1,edge,catalog,checkout,upstream,provides_product_data", "row:6",
+            ("catalog", "checkout", "upstream", "provides_product_data"),
+        ),
+    }
+
+    for persona in ("on_call_engineer", "security_reviewer"):
+        headers = {"X-Demo-Session": uuid.uuid4().hex}
+        r = client.post("/ask", headers=headers, json={"question": question, "demo_persona": persona})
+        assert r.status_code == 200
+        p = r.json()
+        assert p["outcome"] == "ANSWERED" and p["complete"] is True
+        assert len(p["claims"]) == 1 and p["claims"][0]["claim_type"] == "dependency_impact"
+        text = p["claims"][0]["display_text"]
+        assert "upstream dependencies of checkout" in text
+        assert "payments (depends on)" in text and "inventory (depends on)" in text
+        assert "downstream consumers checkout feeds" in text and "orders (feeds)" in text
+        assert "upstream inputs to checkout come from" in text
+        assert "auth (authenticates)" in text and "catalog (provides product data)" in text
+        assert "not observed service failures or proven root cause" in text
+        assert "outside this demo" not in text.lower()
+        for svc in ("payments", "inventory", "orders", "auth", "catalog"):
+            assert f"{svc} failed" not in text.lower()
+
+        cits = {f"{c['source_id']}@{c['version_id']}#{c['span_id']}": c for c in p["claims"][0]["citations"]}
+        assert set(cits) == set(expected_edges)
+        for label, (prefix, locator, rel) in expected_edges.items():
+            assert cits[label]["span_text"].startswith(prefix), (label, cits[label]["span_text"])
+            assert cits[label]["locator"] == locator
+        rel_map = {
+            item["citation"]: (item["from_service"], item["to_service"], item["direction"], item["relation"])
+            for item in p["claims"][0]["basis"]["relationships"]
+        }
+        for label, (_, _, rel) in expected_edges.items():
+            assert rel_map[label] == rel
+
+        cid = p["conversation_id"]
+        assert cid
+        reopened = client.get(f"/conversations/{cid}?persona={persona}", headers=headers).json()
+        stored_assistant = reopened["messages"][1]
+        assert stored_assistant["diagnostics"]["request_id"] == p["request_id"]
+        stored_cits = {
+            f"{c['source_id']}@{c['version_id']}#{c['span_id']}": c
+            for c in stored_assistant["claims"][0]["citations"]
+        }
+        assert set(stored_cits) == set(expected_edges)
+        for label, (prefix, locator, _) in expected_edges.items():
+            assert stored_cits[label]["span_text"].startswith(prefix)
+            assert stored_cits[label]["locator"] == locator
+
+    for persona in ("public", "discover_only_engineer"):
+        r = client.post("/ask", json={"question": question, "demo_persona": persona})
+        assert r.status_code == 200
+        p = r.json()
+        assert p["outcome"] == "INSUFFICIENT_EVIDENCE"
+        assert all(c["claim_type"] != "dependency_impact" or c["status"] != "ANSWERED" for c in p["claims"])
+        dump = json.dumps(p)
+        for label_prefix in ("DEP-CHECKOUT-", "DEP-AUTH-", "DEP-CATALOG-"):
+            assert label_prefix not in dump
+        assert "outside this demo" not in dump.lower()
+
+    c25 = client.post("/ask", json={
+        "question": "Which services does checkout depend on?", "demo_persona": "on_call_engineer",
+    }).json()
+    assert c25["outcome"] == "ANSWERED"
+    assert c25["claims"][0]["display_text"] == (
+        "Checkout depends on payments and inventory (upstream) and feeds orders; "
+        "auth/catalog provide upstream inputs. Dependency edges are investigation leads, not root-cause proof."
+    )
+
+
+def test_closeout_history_page_policy_copy(client):
+    page = client.get("/").text
+    assert "Earlier conversations for the selected view" in page
+    assert "Unsent new-question screens are not saved" in page
+    assert "not user authentication" in page
+    assert 'id="restoringStatus"' in page
+    assert "data-conversation-id" in page
