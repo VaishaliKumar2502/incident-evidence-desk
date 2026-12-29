@@ -93,6 +93,7 @@ function makeHarness({localStorageMap, initialPersona = 'on_call_engineer', rout
   const fetchCalls = [];
   const document = {
     createElement: tag => makeElement(tag),
+    createTextNode: text => ({tagName: '#text', nodeType: 3, textContent: String(text), children: []}),
     getElementById: id => {
       if (!elements.has(id)) elements.set(id, makeElement('div', id));
       return elements.get(id);
@@ -504,6 +505,67 @@ async function testLiveAskLazyCreateAndNewQuestionAbortsAsk() {
   console.log('PASS live ask: lazy /ask persistence, follow-up reuses ID, New question aborts in-flight ask with zero empty POST');
 }
 
+function testClaimLevelCitationAdjacencyAndDialog() {
+  const h = makeHarness({
+    routeFetch: (url) => {
+      if (url.includes('/metrics')) return jsonResponse({requests_total: 0, recent_events: []});
+      if (url.startsWith('/conversations')) return jsonResponse({conversations: []});
+      return jsonResponse({});
+    },
+  });
+  const claims = [
+    {claim_type: 'dependency_impact', status: 'ANSWERED', display_text: 'Checkout depends on payments upstream.',
+      citations: [{source_id: 'DEP-CHECKOUT-PAYMENTS', version_id: 'v1', span_id: 'edge', span_text: 'row1 payments span', locator: 'row:1'}]},
+    {claim_type: 'dependency_impact', status: 'ANSWERED', display_text: 'Checkout feeds orders downstream.',
+      citations: [{source_id: 'DEP-CHECKOUT-ORDERS', version_id: 'v1', span_id: 'edge', span_text: 'row2 orders span', locator: 'row:2'}]},
+  ];
+  const basis = {revision_id: 7, impact_note: 'Edges are leads, not observed failures or proven root cause.'};
+  const assertAdjacency = () => {
+    const parts = findAll(h.$('claims'), el => el.className === 'claim-part');
+    assert.equal(parts.length, 2, 'two distinct claim blocks rendered');
+    for (let i = 0; i < parts.length; i += 1) {
+      const btns = findAll(parts[i], el => el.className === 'citation-btn inline');
+      assert.equal(btns.length, 1, 'each claim part has its own single citation button');
+      const label = claims[i].citations[0].source_id + '@v1#edge';
+      assert.equal(btns[0].title, label, 'button belongs to this exact claim');
+      assert.deepEqual([btns[0].title], [label]);
+      assert(deepText(parts[i]).includes(claims[i].display_text));
+      for (let j = 0; j < claims.length; j += 1) {
+        if (j !== i) assert(!deepText(parts[i]).includes(claims[j].citations[0].source_id));
+      }
+      h.$('evidenceDialog').close();
+      btns[0].fireSync('click');
+      assert.equal(h.$('evidenceDialog').open, true, 'click opens evidence dialog');
+      const labelBox = findAll(h.$('citation-detail'), el => el.className === 'evidence-label')[0];
+      assert.equal(labelBox.textContent, label);
+      const span = findAll(h.$('citation-detail'), el => el.className === 'span-text')[0];
+      assert.equal(span.textContent, claims[i].citations[0].span_text);
+      const text = deepText(h.$('citation-detail'));
+      assert(text.includes('Source: ' + claims[i].citations[0].source_id), 'dialog identifies source');
+      assert(text.includes('Version: v1'), 'dialog identifies version');
+      assert(text.includes('Span: edge'), 'dialog identifies span');
+      assert(text.includes('Published revision: 7'), 'dialog identifies published revision');
+      assert(text.includes('Locator: ' + claims[i].citations[0].locator), 'dialog identifies locator');
+    }
+    assert(deepText(h.$('claims')).includes(basis.impact_note), 'impact note displayed once per answer');
+  };
+
+  h.sandbox.render({outcome: 'ANSWERED', complete: true, claims, unresolved: [], basis, safe_next_step: '', request_id: 'req-live', diagnostics: {request_id: 'req-live'}}, 200);
+  assertAdjacency();
+  assert.equal(findAll(h.$('claims'), el => el.className === 'impact-note').length, 1, 'live answer has one impact note');
+
+  h.sandbox.renderStoredMessages({
+    conversation_id: 'conv-dep', persona: 'on_call_engineer', pending_question: null, pending_missing: null, context: {},
+    messages: [
+      {seq: 1, role: 'user', content: 'What dependencies could be affected?'},
+      {seq: 2, role: 'assistant', outcome: 'ANSWERED', complete: true, content: 'stored', claims, citations: [], basis, diagnostics: {request_id: 'req-live'}},
+    ],
+  });
+  assertAdjacency();
+  assert.equal(findAll(h.$('claims'), el => el.className === 'impact-note').length, 1, 'reopened answer has one impact note');
+  console.log('PASS claim-level citations: adjacent buttons per claim, dialog metadata, live & reopened parity');
+}
+
 async function main() {
   await testLoadRestoresOnlyRememberedAccessible();
   await testLoadNeverFallsBackToFirstItem();
@@ -512,6 +574,7 @@ async function main() {
   await testReopenRaceAndCrossPersonaMismatch();
   await testPerMessageDiagnosticsInEachBubble();
   await testLiveAskLazyCreateAndNewQuestionAbortsAsk();
+  testClaimLevelCitationAdjacencyAndDialog();
   console.log('history state smoke: ALL PASS');
 }
 

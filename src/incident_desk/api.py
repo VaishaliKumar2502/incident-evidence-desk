@@ -313,10 +313,10 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
     pending_question = raw_pending_question if clarification_reply else None
     pending_missing = raw_pending_missing if clarification_reply else None
     latest_requested = bool(pending_question and pending_missing in {"event_time", "action_time"} and is_latest_accept(body.question))
-    unknown_reply = bool(not latest_requested and pending_question and pending_missing in {"event_time", "action_time"} and (
+    unknown_reply = bool(not latest_requested and pending_question and pending_missing and (
         is_unknown_reply(body.question)
         or is_repeat_without_time(body.question, pending_question, pending_missing)
-        or is_latest_decline(body.question)
+        or (pending_missing in {"event_time", "action_time"} and is_latest_decline(body.question))
     ))
 
     if unknown_reply:
@@ -332,6 +332,12 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
                 "approval record instead. Reply with \"check the latest record\" to use the latest "
                 "approval state in the published registry, or provide the UTC action time if you need the state at a specific moment."
             )
+        elif pending_missing == "incident_id":
+            known_service = (prior_context or {}).get("service_id") or body.service_id or body.service
+            if known_service:
+                message = f"No problem — you don't need the exact incident ID. Approximately when (in UTC) did the {known_service} incident occur, or what alert did you see?"
+            else:
+                message = "No problem — you don't need the exact incident ID. Which service was affected by the incident you want to roll back?"
         else:
             missing_name = {
                 "incident_id": "the incident ID",
@@ -551,6 +557,9 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
                 text_piece = (u.get("reason") or "").strip()
                 if text_piece and text_piece not in pieces:
                     pieces.append(text_piece)
+        impact_note_text = (payload.get("basis") or {}).get("impact_note") or ""
+        if isinstance(impact_note_text, str) and impact_note_text.strip() and impact_note_text.strip() not in pieces:
+            pieces.append(impact_note_text.strip())
         next_step_text = (payload.get("safe_next_step") or "").strip()
         if not payload.get("complete") and next_step_text and next_step_text not in pieces:
             pieces.append(next_step_text)
@@ -663,8 +672,13 @@ button.primary:disabled{opacity:.6;cursor:wait}
 .chat-message{padding:12px 14px;border-radius:12px;line-height:1.6;word-break:break-word}
 .chat-message.user{align-self:flex-end;background:#e8f0ff;max-width:86%}
 .chat-message.assistant{align-self:flex-start;background:#f4f6f8;max-width:94%}
-.claim-part{display:inline}
-.claim-part + .claim-part{margin-left:.35em}
+.claim-part{display:block;margin:0 0 .55em}
+.claim-part:last-child{margin-bottom:0}
+.impact-note{font-size:13px;color:var(--muted);margin:8px 0 0;line-height:1.5}
+.answer-diagnostics{margin-top:8px;font-size:12px}
+.answer-diagnostics summary{font-size:12px;font-weight:500;color:var(--muted)}
+.answer-diagnostics pre{margin:6px 0 0;font-size:11px;max-height:220px}
+.evidence-meta{margin:0 0 8px}
 .citations{list-style:none;padding:0;margin:8px 0 0;display:flex;flex-direction:column;gap:6px}
 .citation-btn{display:inline-block;width:fit-content;text-align:left;border:1px solid #c9d7ea;border-radius:6px;background:#f4f8ff;color:#173d70;padding:5px 8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;cursor:pointer}
 .citation-btn:hover{background:#e8f1ff}
@@ -795,6 +809,8 @@ function resetAnswer(message) {
   err.replaceChildren();
   err.style.display = 'none';
   $('snapshotLine').textContent = 'No request yet.';
+  currentRenderBasis = {};
+  for (const key of Object.keys(citationRevisions)) delete citationRevisions[key];
   $('diagnostics').textContent = 'No diagnostics yet.';
   const empty = $('answerEmpty');
   empty.style.display = 'block';
@@ -811,6 +827,11 @@ function showCitation(label, cit) {
   title.className = 'evidence-label';
   title.textContent = label;
   box.appendChild(title);
+  const meta = document.createElement('div');
+  meta.className = 'hint evidence-meta';
+  const revId = Object.prototype.hasOwnProperty.call(citationRevisions, label) ? citationRevisions[label] : null;
+  meta.textContent = 'Source: ' + (cit.source_id || '') + ' · Version: ' + (cit.version_id || '') + ' · Span: ' + (cit.span_id || '') + (revId ? ' · Published revision: ' + revId : '');
+  box.appendChild(meta);
   const span = document.createElement('div');
   span.className = 'span-text';
   span.textContent = cit.span_text || 'No permitted text for this persona';
@@ -846,6 +867,8 @@ const OUTCOME_LABELS = {
   UNAVAILABLE: 'Evidence unavailable'
 };
 let pending = null;
+let currentRenderBasis = {};
+const citationRevisions = {};
 let knownContext = {};
 let activeConversationId = null;
 let activePersona = $('demo_persona').value;
@@ -909,9 +932,19 @@ function citationButton(label, cit, number) {
   return btn;
 }
 
+function appendImpactNote(container, basis) {
+  const noteText = basis && typeof basis.impact_note === 'string' ? basis.impact_note.trim() : '';
+  if (!noteText) return;
+  const note = document.createElement('p');
+  note.className = 'impact-note';
+  note.textContent = noteText;
+  container.appendChild(note);
+}
+
 function renderClaimsInto(container, claims, fallbackContent, fallbackCitations) {
   let evidenceNumber = 0;
   const claimList = Array.isArray(claims) ? claims : [];
+  const revId = currentRenderBasis && currentRenderBasis.revision_id ? currentRenderBasis.revision_id : null;
   if (claimList.length) {
     const answer = document.createElement('p');
     answer.className = 'answer-paragraph';
@@ -925,9 +958,11 @@ function renderClaimsInto(container, claims, fallbackContent, fallbackCitations)
       for (const cit of citations) {
         evidenceNumber += 1;
         const label = cit.source_id + '@' + cit.version_id + '#' + cit.span_id;
+        citationRevisions[label] = revId;
         const btn = citationButton(label, cit, evidenceNumber);
         if (btn) part.appendChild(btn);
       }
+      part.appendChild(document.createTextNode(' '));
       answer.appendChild(part);
     }
     container.appendChild(answer);
@@ -1066,7 +1101,13 @@ function appendMessageDiagnostics(bubble, msg) {
   bubble.appendChild(details);
 }
 
+function lastAssistantBasis(conversation) {
+  const last = [...(conversation.messages || [])].reverse().find(m => m.role === 'assistant');
+  return (last && last.basis) || {};
+}
+
 function renderStoredMessages(conversation) {
+  currentRenderBasis = lastAssistantBasis(conversation);
   resetAnswer('Ask a question to see a short answer with precise, permitted citations.');
   const claimsRoot = $('claims');
   for (const msg of conversation.messages || []) {
@@ -1075,7 +1116,9 @@ function renderStoredMessages(conversation) {
     if (msg.role === 'user') {
       bubble.textContent = msg.content;
     } else {
+      currentRenderBasis = msg.basis || {};
       renderClaimsInto(bubble, msg.claims, msg.content, msg.citations);
+      appendImpactNote(bubble, msg.basis);
       const note = document.createElement('div');
       note.className = 'hint';
       note.textContent = msg.complete ? 'Complete answer · ' : 'Incomplete or needs clarification · ';
@@ -1159,7 +1202,9 @@ function render(data, status) {
   const claimsRoot = $('claims');
   const assistant = document.createElement('div');
   assistant.className = 'chat-message assistant';
+  currentRenderBasis = basis;
   renderClaimsInto(assistant, claims, '', []);
+  appendImpactNote(assistant, basis);
 
   const claimTexts = new Set((claims || []).map(c => (c.display_text || c.text || '').trim()).filter(Boolean));
   if (!data.complete && !((data.unresolved || []).length) && data.outcome !== 'ANSWERED') {

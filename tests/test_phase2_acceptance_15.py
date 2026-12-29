@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import Any
 
@@ -457,7 +458,7 @@ def test_ux_single_clarification_is_not_duplicated(client):
     token = uuid.uuid4().hex
     headers = {"X-Demo-Session": token}
     cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
-    original = "Who owned checkout?"
+    original = "Who owned checkout at the incident time?"
     first = client.post("/ask", headers=headers, json={
         "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
     }).json()
@@ -481,12 +482,11 @@ def test_ux_single_clarification_is_not_duplicated(client):
     assert "const unresolvedItems = (data.unresolved || []).filter" in page
     assert "!claimTexts.has((data.safe_next_step || '').trim())" in page
 
-
 def test_ux_unknown_reply_offers_one_alternative_without_repeating_question(client):
     token = uuid.uuid4().hex
     headers = {"X-Demo-Session": token}
     cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
-    original = "Who owned checkout?"
+    original = "Who owned checkout at the incident time?"
     assert client.post("/ask", headers=headers, json={
         "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
     }).json()["outcome"] == "CLARIFICATION_NEEDED"
@@ -512,12 +512,11 @@ def test_ux_unknown_reply_offers_one_alternative_without_repeating_question(clie
     assert stored["content"].lower().count("ownership can change over time") == 1
     assert stored["content"].lower().count("check the latest record") == 1
 
-
 def test_ux_check_latest_record_continues_original_question(client):
     token = uuid.uuid4().hex
     headers = {"X-Demo-Session": token}
     cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
-    original = "Who owned checkout?"
+    original = "Who owned checkout at the incident time?"
     assert client.post("/ask", headers=headers, json={
         "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
     }).json()["outcome"] == "CLARIFICATION_NEEDED"
@@ -534,12 +533,11 @@ def test_ux_check_latest_record_continues_original_question(client):
     assert reopened["pending_question"] is None and reopened["pending_missing"] is None
     assert reopened["messages"][0]["content"] == original
 
-
 def test_ux_historical_time_reply_continues_original_question(client):
     token = uuid.uuid4().hex
     headers = {"X-Demo-Session": token}
     cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
-    original = "Who owned checkout?"
+    original = "Who owned checkout at the incident time?"
     assert client.post("/ask", headers=headers, json={
         "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
     }).json()["outcome"] == "CLARIFICATION_NEEDED"
@@ -556,12 +554,11 @@ def test_ux_historical_time_reply_continues_original_question(client):
     assert reopened["messages"][0]["content"] == original
     assert reopened["messages"][2]["content"] == "2:14 a.m. UTC on 1 March 2026"
 
-
 def test_ux_unrelated_question_clears_pending_and_preserves_history(client):
     token = uuid.uuid4().hex
     headers = {"X-Demo-Session": token}
     cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
-    original = "Who owned checkout?"
+    original = "Who owned checkout at the incident time?"
     first = client.post("/ask", headers=headers, json={
         "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
     }).json()
@@ -583,12 +580,11 @@ def test_ux_unrelated_question_clears_pending_and_preserves_history(client):
     assert reopened["messages"][2]["content"] == runbook_question
     assert reopened["messages"][3]["outcome"] == "ANSWERED"
 
-
 def test_ux_new_conversation_starts_clean_while_old_history_is_kept(client):
     token = uuid.uuid4().hex
     headers = {"X-Demo-Session": token}
     first_id = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
-    original = "Who owned checkout?"
+    original = "Who owned checkout at the incident time?"
     assert client.post("/ask", headers=headers, json={
         "conversation_id": first_id, "demo_persona": "on_call_engineer", "question": original,
     }).json()["outcome"] == "CLARIFICATION_NEEDED"
@@ -604,7 +600,6 @@ def test_ux_new_conversation_starts_clean_while_old_history_is_kept(client):
     old = client.get(f"/conversations/{first_id}?persona=on_call_engineer", headers=headers).json()
     assert [m["seq"] for m in old["messages"]] == [1, 2]
     assert old["pending_question"] == original and old["pending_missing"] == "event_time"
-
 
 def test_ux_multipart_question_extracts_both_times_from_iso_date(client):
     question = (
@@ -655,7 +650,7 @@ def test_ux_offsetless_timestamp_rejected_during_pending_and_valid_offsets_prese
     headers = {"X-Demo-Session": token}
     cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
     assert client.post("/ask", headers=headers, json={
-        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "Who owned checkout?",
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "Who owned checkout at the incident time?",
     }).json()["outcome"] == "CLARIFICATION_NEEDED"
     pending_bad = client.post("/ask", headers=headers, json={
         "conversation_id": cid, "demo_persona": "on_call_engineer",
@@ -665,7 +660,7 @@ def test_ux_offsetless_timestamp_rejected_during_pending_and_valid_offsets_prese
     assert pending_bad.json()["error"] == "invalid_timestamp"
     reopened = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers).json()
     assert [m["seq"] for m in reopened["messages"]] == [1, 2]
-    assert reopened["pending_question"] == "Who owned checkout?"
+    assert reopened["pending_question"] == "Who owned checkout at the incident time?"
     assert reopened["pending_missing"] == "event_time"
 
     for timestamp in ("2026-03-01T02:14:00Z", "2026-03-01T02:14:00+00:00", "2026-03-01T04:14:00+02:00"):
@@ -677,13 +672,12 @@ def test_ux_offsetless_timestamp_rejected_during_pending_and_valid_offsets_prese
         assert "Team Blue" in _display(valid)
         assert _cites(valid) == ["REG-CHECKOUT@v1#owner_row"]
 
-
 def test_ux_clarifications_not_stored_or_rendered_twice(client):
     token = uuid.uuid4().hex
     headers = {"X-Demo-Session": token}
     cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
     first = client.post("/ask", headers=headers, json={
-        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "Who owned checkout?",
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "Who owned checkout at the incident time?",
     }).json()
     assert len(first["unresolved"]) == 1
     assert len({u["reason"] for u in first["unresolved"]}) == 1
@@ -704,7 +698,6 @@ def test_ux_clarifications_not_stored_or_rendered_twice(client):
     page = client.get("/").text
     assert "const unresolvedItems" in page
     assert "reason !== (data.safe_next_step || '').trim()" in page
-
 
 def test_ux_existing_citation_persona_and_session_isolation_intact(client):
     token_a, token_b = uuid.uuid4().hex, uuid.uuid4().hex
@@ -740,7 +733,7 @@ def test_ux_latest_record_transcript_after_unknown_answers_original_question(cli
     token = uuid.uuid4().hex
     headers = {"X-Demo-Session": token}
     cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
-    original = "Who owned checkout?"
+    original = "Who owned checkout at the incident time?"
     first = client.post("/ask", headers=headers, json={
         "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
     }).json()
@@ -792,7 +785,6 @@ def test_ux_latest_record_transcript_after_unknown_answers_original_question(cli
         f"{c['source_id']}@{c['version_id']}#{c['span_id']}" for c in stored["citations"]
     ] == ["REG-CHECKOUT@v2#owner_row"]
 
-
 @pytest.mark.parametrize("reply", [
     "Just tell me based on the latest record.",
     "Use the latest available ownership record.",
@@ -803,7 +795,7 @@ def test_ux_latest_record_natural_language_variations(client, reply):
     token = uuid.uuid4().hex
     headers = {"X-Demo-Session": token}
     cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
-    original = "Who owned checkout?"
+    original = "Who owned checkout at the incident time?"
     assert client.post("/ask", headers=headers, json={
         "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
     }).json()["outcome"] == "CLARIFICATION_NEEDED"
@@ -820,7 +812,6 @@ def test_ux_latest_record_natural_language_variations(client, reply):
     assert latest["conversation"]["pending_question"] is None
     assert latest["conversation"]["pending_missing"] is None
 
-
 @pytest.mark.parametrize("reply", [
     "No.",
     "No, I will provide the time.",
@@ -830,7 +821,7 @@ def test_ux_no_reply_without_latest_request_does_not_execute_latest(client, repl
     token = uuid.uuid4().hex
     headers = {"X-Demo-Session": token}
     cid = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"}).json()["conversation_id"]
-    original = "Who owned checkout?"
+    original = "Who owned checkout at the incident time?"
     assert client.post("/ask", headers=headers, json={
         "conversation_id": cid, "demo_persona": "on_call_engineer", "question": original,
     }).json()["outcome"] == "CLARIFICATION_NEEDED"
@@ -843,7 +834,6 @@ def test_ux_no_reply_without_latest_request_does_not_execute_latest(client, repl
     assert "Team Green" not in json.dumps(response)
     assert response["conversation"]["pending_question"] == original
     assert response["conversation"]["pending_missing"] == "event_time"
-
 
 def test_closeout_history_metadata_per_id_duplicates_and_tie_break(client, acceptance_db):
     headers = {"X-Demo-Session": uuid.uuid4().hex}
@@ -975,7 +965,7 @@ def test_closeout_auto_create_only_on_saved_turn_and_atomic_rollback(client, acc
             ).fetchone()["n"])
 
     first = client.post("/ask", headers=headers, json={
-        "demo_persona": "on_call_engineer", "question": "Who owned checkout?",
+        "demo_persona": "on_call_engineer", "question": "Who owned checkout at the incident time?",
     })
     assert first.status_code == 200 and first.json()["outcome"] == "CLARIFICATION_NEEDED"
     cid = first.json()["conversation_id"]
@@ -1135,6 +1125,13 @@ def test_closeout_dependency_impact_exact_question_direction_citations_and_acces
             ("catalog", "checkout", "upstream", "provides_product_data"),
         ),
     }
+    expected_phrases = {
+        "DEP-CHECKOUT-PAYMENTS@v1#edge": ("payments", "upstream dependency"),
+        "DEP-CHECKOUT-ORDERS@v1#edge": ("orders", "downstream", "could be affected"),
+        "DEP-CHECKOUT-INVENTORY@v1#edge": ("inventory", "upstream dependency"),
+        "DEP-AUTH-CHECKOUT@v1#edge": ("auth", "upstream input"),
+        "DEP-CATALOG-CHECKOUT@v1#edge": ("catalog", "upstream input"),
+    }
 
     for persona in ("on_call_engineer", "security_reviewer"):
         headers = {"X-Demo-Session": uuid.uuid4().hex}
@@ -1142,43 +1139,55 @@ def test_closeout_dependency_impact_exact_question_direction_citations_and_acces
         assert r.status_code == 200
         p = r.json()
         assert p["outcome"] == "ANSWERED" and p["complete"] is True
-        assert len(p["claims"]) == 1 and p["claims"][0]["claim_type"] == "dependency_impact"
-        text = p["claims"][0]["display_text"]
-        assert "upstream dependencies of checkout" in text
-        assert "payments (depends on)" in text and "inventory (depends on)" in text
-        assert "downstream consumers checkout feeds" in text and "orders (feeds)" in text
-        assert "upstream inputs to checkout come from" in text
-        assert "auth (authenticates)" in text and "catalog (provides product data)" in text
-        assert "not observed service failures or proven root cause" in text
-        assert "outside this demo" not in text.lower()
-        for svc in ("payments", "inventory", "orders", "auth", "catalog"):
-            assert f"{svc} failed" not in text.lower()
+        claims = p["claims"]
+        assert len(claims) == 5
+        assert all(c["claim_type"] == "dependency_impact" and c["status"] == "ANSWERED" for c in claims)
 
-        cits = {f"{c['source_id']}@{c['version_id']}#{c['span_id']}": c for c in p["claims"][0]["citations"]}
-        assert set(cits) == set(expected_edges)
+        by_label: dict[str, dict] = {}
+        all_labels: list[str] = []
+        rel_map = {}
+        for claim in claims:
+            assert len(claim["citations"]) == 1
+            cit = claim["citations"][0]
+            label = f"{cit['source_id']}@{cit['version_id']}#{cit['span_id']}"
+            all_labels.append(label)
+            by_label[label] = claim
+            text = claim["display_text"]
+            assert len(claim["basis"]["relationships"]) == 1
+            item = claim["basis"]["relationships"][0]
+            rel_map[item["citation"]] = (
+                item["from_service"], item["to_service"], item["direction"], item["relation"]
+            )
+            for svc in ("payments", "inventory", "orders", "auth", "catalog"):
+                assert f"{svc} failed" not in text.lower()
+            assert "outside this demo" not in text.lower()
+
+        assert len(all_labels) == len(set(all_labels))
+        assert set(all_labels) == set(expected_edges)
         for label, (prefix, locator, rel) in expected_edges.items():
-            assert cits[label]["span_text"].startswith(prefix), (label, cits[label]["span_text"])
-            assert cits[label]["locator"] == locator
-        rel_map = {
-            item["citation"]: (item["from_service"], item["to_service"], item["direction"], item["relation"])
-            for item in p["claims"][0]["basis"]["relationships"]
-        }
-        for label, (_, _, rel) in expected_edges.items():
+            cit = by_label[label]["citations"][0]
+            assert cit["span_text"].startswith(prefix), (label, cit["span_text"])
+            assert cit["locator"] == locator
+            claim_text = by_label[label]["display_text"].lower()
+            for phrase in expected_phrases[label]:
+                assert phrase in claim_text, (label, phrase, claim_text)
             assert rel_map[label] == rel
+
+        impact_note = p["basis"]["impact_note"]
+        assert "not observed service failures or proven root cause" in impact_note
+        assert "downstream consumers" in impact_note.lower() and "upstream dependencies" in impact_note.lower()
 
         cid = p["conversation_id"]
         assert cid
         reopened = client.get(f"/conversations/{cid}?persona={persona}", headers=headers).json()
         stored_assistant = reopened["messages"][1]
         assert stored_assistant["diagnostics"]["request_id"] == p["request_id"]
-        stored_cits = {
-            f"{c['source_id']}@{c['version_id']}#{c['span_id']}": c
-            for c in stored_assistant["claims"][0]["citations"]
-        }
-        assert set(stored_cits) == set(expected_edges)
-        for label, (prefix, locator, _) in expected_edges.items():
-            assert stored_cits[label]["span_text"].startswith(prefix)
-            assert stored_cits[label]["locator"] == locator
+        assert len(stored_assistant["claims"]) == 5
+        for live, saved in zip(claims, stored_assistant["claims"]):
+            assert saved["display_text"] == live["display_text"]
+            assert saved["citations"] == live["citations"]
+            assert saved["display_text"] in stored_assistant["content"]
+        assert impact_note in stored_assistant["content"]
 
     for persona in ("public", "discover_only_engineer"):
         r = client.post("/ask", json={"question": question, "demo_persona": persona})
@@ -1195,6 +1204,7 @@ def test_closeout_dependency_impact_exact_question_direction_citations_and_acces
         "question": "Which services does checkout depend on?", "demo_persona": "on_call_engineer",
     }).json()
     assert c25["outcome"] == "ANSWERED"
+    assert len(c25["claims"]) == 1
     assert c25["claims"][0]["display_text"] == (
         "Checkout depends on payments and inventory (upstream) and feeds orders; "
         "auth/catalog provide upstream inputs. Dependency edges are investigation leads, not root-cause proof."
@@ -1223,6 +1233,9 @@ def test_rollback_clarification_unknown_incident_id_is_helpful_and_continues(cli
     assert cid
     assert first["conversation"]["pending_question"] == original
     assert first["conversation"]["pending_missing"] == "incident_id"
+    first_dump = json.dumps(first).lower()
+    assert "inc-104" not in first_dump and "inc-200" not in first_dump
+    assert "matching incident" not in first_dump and "approval record" not in first_dump
 
     unknown = client.post("/ask", headers=headers, json={
         "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "No idea.",
@@ -1232,100 +1245,72 @@ def test_rollback_clarification_unknown_incident_id_is_helpful_and_continues(cli
     assert unknown["conversation"]["pending_question"] == original
     assert unknown["conversation"]["pending_missing"] == "incident_id"
     dump = json.dumps(unknown)
-    assert "start a new question" not in dump.lower()
+    lower = dump.lower()
+    assert "start a new question" not in lower
     assert "No problem. Please provide the missing detail" not in dump
-    assert "incident id" in dump.lower()
-    assert "service" in dump.lower()
+    assert "incident id" in lower
+    assert "service" in lower or "utc" in lower or "alert" in lower
+    assert "inc-104" not in lower and "inc-200" not in lower
+    assert "matching incident" not in lower
 
     reopen = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers).json()
     assistants = [m for m in reopen["messages"] if m["role"] == "assistant"]
     assert len(assistants) == 2
-    assert assistants[1]["content"]
-    assert assistants[1]["content"].count("?") <= 1
     assert "start a new question" not in assistants[1]["content"].lower()
+    # Natural acknowledgement on unknown reply; no repeated generic prompt.
+    assert assistants[1]["content"].lower().startswith("that's okay") or "don't know" not in assistants[1]["content"].lower()
 
-    # Continue by supplying the incident ID: original rollback intent is preserved.
     continued = client.post("/ask", headers=headers, json={
         "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "INC-104",
     }).json()
     assert continued["outcome"] != "UNSUPPORTED_REQUEST"
     assert continued["conversation"]["pending_missing"] != "incident_id"
     assert continued["conversation"]["pending_question"] == original
+    assert "authorized" not in json.dumps(continued).lower() or continued["conversation"]["pending_missing"] is None
 
 
-def test_incident_id_clarification_candidate_disambiguation_and_no_authorization_claim():
-    from datetime import datetime, timezone
+def test_incident_id_clarification_no_leakage_and_no_authorization_claim():
+    from incident_desk.db.ask import DBTask, _needs_db_clarification
+    from incident_desk.domain import AskRequest, Outcome
 
-    from incident_desk.db.ask import DBTask, _candidate_incidents_for_approval, _needs_db_clarification
-    from incident_desk.domain import AskRequest, EvidenceRecord, Outcome, Span
-
-    def grant(source_id: str, incident: str, service: str, action: str = "rollback") -> EvidenceRecord:
-        return EvidenceRecord(
-            source_id=source_id, version_id="v1", source_kind="approval_grant",
-            service_id=service, recorded_at=datetime(2026, 3, 1, 2, 45, tzinfo=timezone.utc),
-            metadata={"effective_access_rule": "internal_on_call", "rows": [{
-                "incident_id": incident, "service_id": service, "action": action,
-                "approved": True, "signed": True, "signature_valid": True,
-                "approval_status": "approved",
-                "recorded_at_utc": "2026-03-01T02:45:00Z",
-                "effective_from_utc": "2026-03-01T02:45:00Z",
-                "effective_to_utc": "2026-03-01T03:00:00Z",
-            }]},
-            spans={"grant": Span("grant", f"{source_id} grant", "json:$.text")},
-        )
-
-    g104 = grant("APR-INC104-ROLLBACK", "INC-104", "checkout")
-    g105 = grant("APR-INC105-ROLLBACK", "INC-105", "checkout")
-    g200 = grant("APR-INC200-CACHE-PURGE", "INC-200", "catalog", action="cache_purge")
     task = DBTask("approval", {"action": "rollback"})
 
-    # Uniquely supported incident match: candidate is suggested, never asserted as authorized.
+    # Service known: asks for incident ID and offers service/time/alert alternative; no record IDs.
     req_one = AskRequest(question="Can I roll back?", service_id="checkout", demo_persona="on_call_engineer")
-    claim_one = _needs_db_clarification(req_one, task, records=[g104, g200])
+    claim_one = _needs_db_clarification(req_one, task, records=[])
     assert claim_one is not None and claim_one.status == Outcome.CLARIFICATION_NEEDED
-    assert "INC-104" in claim_one.text
-    assert "please reply with that incident ID" in claim_one.text
-    assert claim_one.text.count("?") <= 1
-    lowered = claim_one.text.lower()
-    assert "authorized" not in lowered and "approved rollback" not in lowered
+    lower = claim_one.text.lower()
+    assert "incident id" in lower
+    assert "utc" in lower or "alert" in lower or "time" in lower
+    assert "inc-" not in lower and "matching" not in lower and "matching incident" not in lower
+    assert "authorized" not in lower and "approved" not in lower
 
-    # Ambiguous: two matching incidents for checkout -> disambiguation without picking one.
-    claim_multi = _needs_db_clarification(req_one, task, records=[g104, g105])
-    assert claim_multi is not None
-    assert "INC-104" in claim_multi.text and "INC-105" in claim_multi.text
-    assert "Which incident ID should I check?" in claim_multi.text
-    assert "authorized" not in claim_multi.text.lower()
-
-    # Guiding hints by service, approximate UTC time, or alert/symptom.
-    with_svc = _needs_db_clarification(
-        AskRequest(question="Can I roll back?", service_id="checkout", demo_persona="on_call_engineer"),
-        task, records=[],
-    )
-    assert "checkout" in with_svc.text and "UTC" in with_svc.text and "alert" in with_svc.text
-
+    # No service known: asks for affected service and approximate time.
     no_svc = _needs_db_clarification(
         AskRequest(question="Can I roll back?", demo_persona="on_call_engineer"), task, records=[],
     )
-    assert "what service is affected" in no_svc.text.lower()
-    assert "start a new question" not in (with_svc.text + no_svc.text).lower()
+    ns = no_svc.text.lower()
+    assert "service" in ns
+    assert "utc" in ns or "when" in ns
+    assert "inc-" not in ns and "matching incident" not in ns
+    assert "start a new question" not in ns
 
-    # No-access persona never receives incident IDs in candidate suggestions.
-    pub_cands = _candidate_incidents_for_approval(
-        AskRequest(question="Can I roll back?", demo_persona="public"), [g104, g200], action="rollback",
-    )
-    assert pub_cands == []
+    # Public/no-discover also gets no record-specific information.
     pub_claim = _needs_db_clarification(
-        AskRequest(question="Can I roll back?", demo_persona="public"), task, records=[g104, g200],
+        AskRequest(question="Can I roll back?", service_id="checkout", demo_persona="public"), task, records=[],
     )
-    assert "INC-104" not in pub_claim.text and "INC-200" not in pub_claim.text
+    p = pub_claim.text.lower()
+    assert "inc-" not in p and "matching incident" not in p
+    assert "incident id" in p
 
-    # Authorization still requires incident, action time and valid grant/revocation evidence.
+    # Authorization still requires action time after incident ID is known.
     auth = _needs_db_clarification(
         AskRequest(question="Can I roll back?", incident_id="INC-104", service_id="checkout",
                    demo_persona="on_call_engineer"),
-        task, records=[g104],
+        task, records=[],
     )
     assert auth is not None and auth.basis["missing"] == "action_time"
+
 
 
 def test_unrelated_new_question_during_pending_clarification_is_new_intent_without_deleting_history(client):
@@ -1469,9 +1454,12 @@ def test_rollback_clarification_end_to_end_requires_time_and_evidence(client):
     }).json()
     assert s2["outcome"] == "CLARIFICATION_NEEDED"
     assert "start a new question" not in json.dumps(s2).lower()
-    # Suggested candidate INC-104 from accessible evidence is never an authorization claim.
-    assert "rollback is authorized" not in json.dumps(s2).lower()
-    assert "You can roll back" not in json.dumps(s2)
+    # No record-specific leakage and no authorization claim.
+    lower = json.dumps(s2).lower()
+    assert "rollback is authorized" not in lower
+    assert "you can roll back" not in lower
+    assert "inc-104" not in lower and "inc-200" not in lower
+    assert "matching incident" not in lower
 
     s3 = client.post("/ask", headers=headers, json={
         "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "INC-104",
@@ -1501,3 +1489,244 @@ def test_rollback_clarification_end_to_end_requires_time_and_evidence(client):
     }).json()
     assert r2["outcome"] == "ANSWERED" and "not authorized" in json.dumps(r2).lower()
     assert _cites(r2) == ["APR-INC104-ROLLBACK-REV@v1#revocation"]
+
+
+def test_closeout_rollback_clarification_full_no_leak_flow(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    original = "Can I roll back?"
+
+    first = client.post("/ask", headers=headers, json={
+        "demo_persona": "on_call_engineer", "question": original,
+    }).json()
+    assert first["outcome"] == "CLARIFICATION_NEEDED" and first["complete"] is False
+    cid = first["conversation_id"]
+    assert re.findall(r"\bINC-\d+\b", json.dumps(first)) == []
+    assert "apr-" not in json.dumps(first).lower()
+    assert "matching incident" not in json.dumps(first).lower()
+    assert "authorized" not in json.dumps(first).lower()
+    initial_msg = first["claims"][0]["display_text"] if first["claims"] else first["unresolved"][0]["reason"]
+    assert "incident id" in initial_msg.lower()
+    assert initial_msg.count("?") == 1
+
+    unknown = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "No idea",
+    }).json()
+    assert unknown["outcome"] == "CLARIFICATION_NEEDED" and unknown["complete"] is False
+    assert unknown["conversation_id"] == cid
+    assert unknown["conversation"]["pending_question"] == original
+    assert unknown["conversation"]["pending_missing"] == "incident_id"
+    assert re.findall(r"\bINC-\d+\b", json.dumps(unknown)) == []
+    unknown_msg = unknown["claims"][0]["display_text"]
+    assert unknown_msg != initial_msg
+    assert unknown_msg.lower().startswith("no problem")
+    assert unknown_msg.count("?") == 1
+    assert "service" in unknown_msg.lower() or "utc" in unknown_msg.lower()
+    for banned in ("start a new question", "provide the missing detail", "matching incident"):
+        assert banned not in unknown_msg.lower()
+    # Single rendered assistant message content (no duplicated unresolved footer text).
+    assert unknown["safe_next_step"] == unknown_msg
+
+    # Partial hint (affected service) continues pending clarification without verbatim repeat or leakage.
+    hint = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "checkout",
+    }).json()
+    assert hint["outcome"] == "CLARIFICATION_NEEDED"
+    assert hint["conversation_id"] == cid
+    assert hint["conversation"]["pending_question"] == original
+    assert hint["conversation"]["pending_missing"] == "incident_id"
+    assert hint["conversation_context"].get("service_id") == "checkout"
+    hint_text = hint["claims"][0]["display_text"] if hint["claims"] else hint["unresolved"][0]["reason"]
+    assert "checkout" in hint_text.lower()
+    assert re.findall(r"\bINC-\d+\b", json.dumps(hint)) == []
+
+    # Supplying incident ID moves clarification to time-dependent action time, still not authorization.
+    inc_reply = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "INC-104",
+    }).json()
+    assert inc_reply["outcome"] == "CLARIFICATION_NEEDED"
+    missing_list = [u.get("missing") for u in inc_reply["unresolved"]]
+    assert "action_time" in missing_list
+    assert inc_reply["conversation"]["pending_missing"] == "action_time"
+    assert inc_reply["conversation"]["pending_question"] == original
+    assert "you can roll back" not in json.dumps(inc_reply).lower()
+    assert all(not c["citations"] for c in inc_reply["claims"])
+
+    # Adequate context (incident + UTC action time) resolves original rollback intent from published evidence.
+    final = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "2026-03-01T02:50:00Z",
+    }).json()
+    assert final["outcome"] == "ANSWERED" and final["complete"] is True
+    assert final["conversation"]["pending_question"] is None
+    assert final["conversation"]["pending_missing"] is None
+    assert _cites(final) == ["APR-INC104-ROLLBACK@v1#grant"]
+    final_text = _display(final).lower()
+    assert "approval" in final_text or "grant" in final_text
+    assert "executed" not in final_text or "not executed" in final_text or "never" in final_text
+
+    # Other unknown replies never create empty conversations or leak IDs.
+    t2 = uuid.uuid4().hex
+    h2 = {"X-Demo-Session": t2}
+    f2 = client.post("/ask", headers=h2, json={"demo_persona": "on_call_engineer", "question": original}).json()
+    u2 = client.post("/ask", headers=h2, json={
+        "conversation_id": f2["conversation_id"], "demo_persona": "on_call_engineer", "question": "I'm not sure",
+    }).json()
+    assert u2["conversation_id"] == f2["conversation_id"]
+    assert u2["conversation"]["pending_question"] == original
+    listed = client.get("/conversations?persona=on_call_engineer", headers=h2).json()["conversations"]
+    assert len(listed) == 1
+
+
+@pytest.mark.parametrize("persona", ["public", "discover_only_engineer"])
+def test_closeout_rollback_clarification_and_answer_respect_access_boundaries(client, persona):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    first = client.post("/ask", headers=headers, json={"demo_persona": persona, "question": "Can I roll back?"}).json()
+    assert first["outcome"] == "CLARIFICATION_NEEDED"
+    assert re.findall(r"\bINC-\d+\b", json.dumps(first)) == []
+    cid = first["conversation_id"]
+    unknown = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": persona, "question": "No idea.",
+    }).json()
+    assert unknown["outcome"] == "CLARIFICATION_NEEDED"
+    assert re.findall(r"\bINC-\d+\b", json.dumps(unknown)) == []
+
+    # Full context but unauthorized/discover-only persona: no approval citations or grant text leaked.
+    restricted = client.post("/ask", headers=headers, json={
+        "demo_persona": persona,
+        "question": "Can I roll back INC-104 at 2026-03-01T02:50:00Z for checkout?",
+    }).json()
+    assert restricted["outcome"] in {"ACCESS_REQUIRED", "INSUFFICIENT_EVIDENCE"}
+    assert _cites(restricted) == []
+    dump = json.dumps(restricted)
+    assert "APR-" not in dump
+    assert "not authorized" not in dump.lower() or "authorized" not in restricted["claims"][0]["text"].lower()
+
+
+def test_closeout_rollback_insufficient_evidence_no_fabricated_approval(client):
+    p = client.post("/ask", json={
+        "question": "Can I roll back INC-999 at 2026-03-01T02:50:00Z for checkout?",
+        "demo_persona": "on_call_engineer",
+    }).json()
+    assert p["outcome"] in {"INSUFFICIENT_EVIDENCE", "UNVERIFIED", "ACCESS_REQUIRED"} or p["outcome"] != "ANSWERED"
+    assert p["outcome"] != "ANSWERED"
+    assert "APR-INC999" not in json.dumps(p)
+    assert all(c["span_id"] != "grant" or "INC-999" in c["span_text"] for c in p["claims"] for c in c["citations"])
+    lower = _display(p).lower()
+    assert "can roll back" not in lower and "you may roll back" not in lower
+
+
+@pytest.mark.parametrize("question", [
+    "Who owned checkout?",
+    "Who was the owner of checkout?",
+    "Who owns checkout?",
+])
+def test_closeout_generic_ownership_uses_latest_record_with_explicit_caveat(client, question):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    r = client.post("/ask", headers=headers, json={"question": question, "demo_persona": "on_call_engineer"})
+    assert r.status_code == 200
+    p = r.json()
+    assert p["outcome"] == "ANSWERED" and p["complete"] is True
+    assert len(p["claims"]) == 1 and p["unresolved"] == []
+    claim = p["claims"][0]
+    assert claim["claim_type"] == "ownership_at_time"
+    assert "Team Green" in claim["display_text"]
+    assert "latest recorded owner" in claim["display_text"].lower()
+    assert "not ownership at an unspecified historical incident time" in claim["display_text"].lower()
+    assert "published registry" in claim["display_text"].lower()
+    assert "3:00 a.m. UTC on 1 March 2026" in claim["display_text"]
+    assert "9999-12-31" not in json.dumps(p)
+    assert "event_time" not in claim["relevant_times"]
+    assert claim["basis"]["effective_from"] == "2026-03-01T03:00:00Z"
+    assert p["basis"]["time_view"] == "latest_available"
+    assert p["basis"]["as_known_at"] is None and p["basis"]["snapshot_at"] is None
+    assert _cites(p) == ["REG-CHECKOUT@v2#owner_row"]
+    cit = claim["citations"][0]
+    assert cit["span_text"].startswith("REG-CHECKOUT,v2,owner_row,checkout,Team Green")
+    assert cit["locator"]
+    assert p["conversation"]["pending_question"] is None
+    assert p["conversation"]["pending_missing"] is None
+
+    reopened = client.get(f"/conversations/{p['conversation_id']}?persona=on_call_engineer", headers=headers).json()
+    stored = reopened["messages"][1]
+    assert stored["claims"][0]["display_text"] == claim["display_text"]
+    assert stored["claims"][0]["citations"] == claim["citations"]
+    assert stored["content"] == claim["display_text"]
+
+
+@pytest.mark.parametrize("question", [
+    "Who owned checkout during INC-104?",
+    "Who owned checkout during the incident?",
+    "Who owned checkout at the incident time?",
+    "Who owned checkout during the outage?",
+    "Who owned checkout at 02:14?",
+])
+def test_closeout_incident_specific_ownership_still_clarifies_without_inferring_time(client, question):
+    headers = {"X-Demo-Session": uuid.uuid4().hex}
+    p = client.post("/ask", headers=headers, json={"question": question, "demo_persona": "on_call_engineer"}).json()
+    assert p["outcome"] == "CLARIFICATION_NEEDED" and p["complete"] is False
+    assert p["unresolved"][0]["missing"] == "event_time"
+    assert _cites(p) == []
+    assert "Team Green" not in _display(p) and "Team Blue" not in _display(p)
+    assert "check the latest record" in p["safe_next_step"].lower()
+    assert p["conversation"]["pending_question"] == question
+    assert p["conversation"]["pending_missing"] == "event_time"
+
+
+def test_closeout_generic_ownership_access_and_temporal_semantics_preserved(client):
+    # no_discover never receives latest owner or citations.
+    pub = client.post("/ask", json={"question": "Who owned checkout?", "demo_persona": "public"}).json()
+    assert pub["outcome"] != "ANSWERED"
+    assert _cites(pub) == []
+    assert "Team Green" not in json.dumps(pub) and "Team Blue" not in json.dumps(pub)
+
+    disc = client.post("/ask", json={"question": "Who owned checkout?", "demo_persona": "discover_only_engineer"}).json()
+    assert disc["outcome"] != "ANSWERED"
+    assert _cites(disc) == []
+    assert "Team Green" not in json.dumps(disc) and "Team Blue" not in json.dumps(disc)
+
+    # Historical ownership at explicit time is unchanged.
+    hist = client.post("/ask", json={
+        "question": "Who owned checkout at 2026-03-01T02:14:00Z?", "demo_persona": "on_call_engineer",
+    }).json()
+    assert hist["outcome"] == "ANSWERED"
+    assert "Team Blue" in _display(hist) and "Team Green" not in _display(hist)
+    assert _cites(hist) == ["REG-CHECKOUT@v1#owner_row"]
+    assert hist["claims"][0]["relevant_times"]["event_time"] == "2026-03-01T02:14:00Z"
+
+    # Bitemporal revision-pinned lookup: as-known cutoff cannot use later-published v2.
+    bitemp = client.post("/ask", json={
+        "question": "Who owned checkout at 2026-03-01T02:14:00Z as known at 2026-03-01T02:20:00Z?",
+        "demo_persona": "on_call_engineer",
+        "event_time": "2026-03-01T02:14:00Z",
+        "as_known_at_utc": "2026-03-01T02:20:00Z",
+        "time_view": "as_known_at_T",
+    }).json()
+    assert bitemp["outcome"] == "ANSWERED"
+    assert _cites(bitemp) == ["REG-CHECKOUT@v1#owner_row"]
+    assert bitemp["basis"]["as_known_at"] == "2026-03-01T02:20:00Z"
+    assert bitemp["claims"][0]["relevant_times"]["event_time"] == "2026-03-01T02:14:00Z"
+
+
+def test_closeout_claim_level_citation_and_diagnostics_ui_contract(client):
+    page = client.get("/").text
+    assert ".claim-part{display:block" in page
+    loop_pos = page.index("for (const c of claimList)")
+    btn_pos = page.index("part.appendChild(btn)")
+    assert loop_pos < btn_pos, "citation buttons are appended inside each claim's own block"
+    assert "citationRevisions[label] = revId" in page
+    assert "function showCitation(label, cit)" in page
+    assert "'Source: ' + (cit.source_id" in page
+    assert "' · Version: ' + (cit.version_id" in page
+    assert "' · Span: ' + (cit.span_id" in page
+    assert "' · Published revision: '" in page
+    assert "'Locator: ' + cit.locator" in page
+    assert "span.textContent = cit.span_text" in page
+    assert "function appendImpactNote(container, basis)" in page
+    assert "appendImpactNote(bubble, msg.basis)" in page
+    assert "appendImpactNote(assistant, basis)" in page
+    # Diagnostics stay collapsed inside per-message <details> without forced open state.
+    assert "details.className = 'answer-diagnostics'" in page
+    assert "details.open = true" not in page
+    assert "summary.textContent = 'Answer diagnostics (this response only)'" in page

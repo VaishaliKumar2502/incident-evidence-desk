@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any
@@ -20,6 +21,7 @@ from ..domain import (
     parse_utc,
 )
 from ..presentation import cap_first, readable_utc_12h
+from ..question_context import is_latest_accept, is_unknown_reply
 from . import repository as repo
 
 LATEST_CUTOFF = "9999-12-31T23:59:59Z"
@@ -82,52 +84,19 @@ class RevisionUnavailableError(RuntimeError):
     pass
 
 
-def _missing_incident_message(*, service_id: str | None = None, action: str = "rollback", candidates: list[dict[str, str]] | None = None) -> str:
+def _missing_incident_message(*, service_id: str | None = None, action: str = "rollback", unknown_reply: bool = False) -> str:
     action_label = (action or "rollback").replace("_", " ")
     svc = (service_id or "").strip().lower()
-    candidates = candidates or []
-    unique = []
-    seen: set[str] = set()
-    for c in candidates:
-        iid = str(c.get("incident_id") or "").upper()
-        if iid and iid not in seen:
-            seen.add(iid)
-            unique.append(c)
-    if len(unique) == 1:
-        only = unique[0]
-        iid = str(only.get("incident_id") or "").upper()
-        if svc:
-            return (
-                f"I can help check {action_label} authorization for {svc}, but I still need to confirm the incident. "
-                f"The accessible published evidence includes one matching {action_label} approval record for {iid}. "
-                f"If you mean {iid}, please reply with that incident ID so I can check the approval evidence."
-            )
-        return (
-            f"I can help check {action_label} authorization, but I still need to confirm the incident. "
-            f"The accessible published evidence includes one matching {action_label} approval record for {iid}. "
-            f"If you mean {iid}, please reply with that incident ID and the affected service so I can check the approval evidence."
-        )
-    if len(unique) > 1:
-        ids = ", ".join(str(c.get("incident_id") or "").upper() for c in unique[:4])
-        if svc:
-            return (
-                f"I can help check {action_label} authorization for {svc}, but I still need the incident ID. "
-                f"The accessible published evidence includes more than one matching incident ({ids}). "
-                f"Which incident ID should I check?"
-            )
-        return (
-            f"I can help check {action_label} authorization, but I still need the incident ID. "
-            f"The accessible published evidence includes more than one matching incident ({ids}). "
-            f"Which incident ID and service should I check?"
-        )
+    # Never disclose candidate incident IDs, counts, or record existence before the user provides context.
+    prefix = "That's okay. " if unknown_reply else ""
     if svc:
         return (
-            f"I can help check {action_label} authorization for {svc}, but I still need the incident ID. "
-            f"If you don't know it, what approximate UTC time did the issue start, or what alert or symptom did you see?"
+            f"{prefix}I can help check {action_label} authorization for {svc}, but I need the incident ID to use the right record. "
+            f"If you don't know the incident ID, which approximate UTC time or alert should I check?"
         )
     return (
-        f"I can help check {action_label} authorization, but I still need the incident ID. "
-        f"If you don't know it, what service is affected?"
+        f"{prefix}I can help check {action_label} authorization, but I need the incident ID to use the right record. "
+        f"If you don't know the incident ID, which service was affected and approximately when did it happen (UTC)?"
     )
 
 
@@ -510,26 +479,25 @@ def _interpret_db_question(req: AskRequest) -> list[DBTask]:
     return tasks
 
 
-def _candidate_incidents_for_approval(req: AskRequest, records: list[EvidenceRecord], *, action: str) -> list[dict[str, str]]:
-    candidates: list[dict[str, str]] = []
-    seen: set[str] = set()
-    for rec in records:
-        if rec.source_kind not in {"approval_grant", "approval_revocation"}:
-            continue
-        if req.service_id and rec.service_id not in {None, req.service_id}:
-            continue
-        decision = db_access_decision(req.demo_persona, rec)
-        if not decision.can_read:
-            continue
-        for row in rec.metadata.get("rows", []):
-            if row.get("action") != action:
-                continue
-            iid = str(row.get("incident_id") or "").upper()
-            if not iid or iid in seen:
-                continue
-            seen.add(iid)
-            candidates.append({"incident_id": iid, "service_id": str(row.get("service_id") or rec.service_id or "")})
-    return candidates
+def _ownership_needs_historical_time(q: str) -> bool:
+    """Generic ownership without a time uses the latest record; incident/event-specific ownership still clarifies time."""
+    text = (q or "").strip().lower()
+    if is_latest_accept(text):
+        return False
+    if re.search(r"\binc-\d+\b", text) or re.search(r"\bthen\b", text):
+        return True
+    # Explicit or partial clock/date tokens indicate a historical intent; never silently replace with latest.
+    if re.search(r"\b\d{1,2}:\d{2}\b", text) or re.search(r"\bat\s+\d{1,2}(?:\s*(?:a\.?m\.?|p\.?m\.?))?\b", text):
+        return True
+    if re.search(r"\b\d{4}-\d{2}-\d{2}\b", text):
+        return True
+    if re.search(r"\b(jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\bmay\b", text):
+        return True
+    return any(marker in text for marker in (
+        "incident", "outage", "failure", "failed", "broke", "during ", "at the ",
+        "when ", "as known at", "as of", "as-of", "handover", "correction",
+        "before ", "after ",
+    ))
 
 
 def _needs_db_clarification(req: AskRequest, task: DBTask, *, records: list[EvidenceRecord] | None = None) -> Claim | None:
@@ -540,7 +508,7 @@ def _needs_db_clarification(req: AskRequest, task: DBTask, *, records: list[Evid
         if not req.event_time:
             if req.time_view == "latest_available":
                 return None
-            if task.name == "ownership" and ("current owner" in q or "who owns" in q or "latest owner" in q):
+            if task.name == "ownership" and not _ownership_needs_historical_time(q):
                 return None
             return Claim(
                 task.name,
@@ -557,8 +525,8 @@ def _needs_db_clarification(req: AskRequest, task: DBTask, *, records: list[Evid
     if task.name == "approval":
         if not req.incident_id:
             action = (task.params.get("action") or req.action or "rollback").lower().strip()
-            candidates = _candidate_incidents_for_approval(req, records or [], action=action)
-            return Claim("approval_status", Outcome.CLARIFICATION_NEEDED, _missing_incident_message(service_id=req.service_id, action=action, candidates=candidates), [], {}, {"missing": "incident_id"})
+            unknown = is_unknown_reply(req.question or "")
+            return Claim("approval_status", Outcome.CLARIFICATION_NEEDED, _missing_incident_message(service_id=req.service_id, action=action, unknown_reply=unknown), [], {}, {"missing": "incident_id"})
         if not (req.action_time or req.event_time):
             return Claim(
                 "approval_status",
@@ -678,15 +646,24 @@ def _ownership_claim(req: AskRequest, records: list[EvidenceRecord], cutoff: str
 
     if current_state and not req.event_time:
         effective = _norm_dt(row.get("effective_from_utc"))
-        effective_phrase = f" (effective from {readable_utc_12h(effective)})" if effective else ""
+        effective_end = _norm_dt(row.get("effective_to_utc"))
+        interval = ""
+        if effective is not None:
+            interval = f" (effective from {readable_utc_12h(effective)}"
+            if effective_end is not None and fmt_utc(effective_end) != LATEST_CUTOFF:
+                interval += f" to {readable_utc_12h(effective_end)}"
+            interval += ")"
         display_text = (
-            f"{owner} is the latest recorded owner of {service} in the published registry{effective_phrase}. "
-            "This is the latest recorded evidence, not an independently verified real-world organizational fact."
+            f"{owner} is the latest recorded owner of {service} in the published registry{interval}. "
+            "This is the latest recorded evidence, not ownership at an unspecified historical incident time "
+            "and not an independently verified real-world organizational fact."
         )
         if "current owner" in q:
             text = f"{owner} is the current owner of {service} (latest authoritative record)."
-        else:
+        elif "who owns" in q or "latest owner" in q:
             text = f"{cap_first(service)} owner is {owner} (current authoritative registry record)."
+        else:
+            text = f"{owner} is the latest recorded owner of {service} in the published registry (latest recorded evidence, not an unspecified historical incident time)."
     elif "handover" in q:
         text = f"{owner} owned {service} after 2026-03-01T03:00:00Z handover."
         display_text = text
@@ -1042,69 +1019,56 @@ def _dependencies_claim(req: AskRequest, records: list[EvidenceRecord]) -> list[
     elif "which services does" in q and "depend on" in q:
         text = f"{cap_first(service)} depends on {' and '.join(upstream)} (upstream) and feeds {', '.join(downstream)}; {'/'.join(inputs)} provide upstream inputs. Dependency edges are investigation leads, not root-cause proof."
     else:
-        up_items: list[str] = []
-        in_items: list[str] = []
-        down_items: list[str] = []
-        relationships: list[dict[str, Any]] = []
-        used_cites: list[Citation] = []
-        seen_rel: set[tuple[str, str, str]] = set()
-
-        def add_item(bucket: list[str], other: str, row: dict[str, Any], rec: EvidenceRecord) -> None:
-            key = (str(row.get("from_service")), str(row.get("to_service")), str(row.get("direction")))
-            if key in seen_rel:
-                return
-            seen_rel.add(key)
-            rel = str(row.get("relation") or "related").replace("_", " ")
-            bucket.append(f"{other} ({rel})")
-            cit = _citation(rec, "edge")
-            if cit is not None:
-                used_cites.append(cit)
-                relationships.append({
-                    "from_service": row.get("from_service"),
-                    "to_service": row.get("to_service"),
-                    "direction": row.get("direction"),
-                    "relation": row.get("relation"),
-                    "citation": cit.label(),
-                })
-
-        for rec, row in pairs:
-            if row.get("from_service") == service and row.get("direction") == "upstream":
-                add_item(up_items, row["to_service"], row, rec)
-            elif row.get("from_service") == service and row.get("direction") == "downstream":
-                add_item(down_items, row["to_service"], row, rec)
-            elif row.get("to_service") == service and row.get("direction") == "upstream":
-                add_item(in_items, row["from_service"], row, rec)
-
-        clauses: list[str] = []
-        if up_items:
-            clauses.append(f"{cap_first(service)} depends on {' and '.join(up_items)} (upstream dependencies of {service})")
-        else:
-            clauses.append(f"no upstream dependency of {service} is recorded in the permitted dependency map")
-        if down_items:
-            clauses.append(f"what depends on {service}'s output (downstream consumers {service} feeds) is {' and '.join(down_items)} - these are the downstream services that could be affected if {service} degrades")
-        if in_items:
-            clauses.append(f"upstream inputs to {service} come from {' and '.join(in_items)}")
-        text = (
-            f"Published dependency relationships for {service}: "
-            + "; ".join(clauses)
-            + ". These dependency edges show potential impact paths and investigation leads, not observed service failures or proven root cause; permitted dependency evidence alone does not establish that any named service is failing or caused the incident."
+        impact_note = (
+            f"Upstream dependencies are services {service} relies on; downstream consumers receive {service} output; "
+            f"upstream inputs are data or signals other services provide to {service}. "
+            "These dependency edges show potential impact paths and investigation leads, not observed service failures or proven root cause; "
+            "dependency evidence alone does not establish that any named service is failing or caused the incident."
         )
-        return [Claim(
-            "dependency_impact",
-            Outcome.ANSWERED,
-            text,
-            _dedupe_citations(used_cites),
-            {},
-            {
-                "edge_count": len(relationships),
+        seen_rel_keys: set[tuple[str, str, str, str]] = set()
+        claims: list[Claim] = []
+        for rec, row in pairs:
+            key = (str(row.get("from_service")), str(row.get("to_service")), str(row.get("direction")), str(row.get("relation") or ""))
+            if key in seen_rel_keys:
+                continue
+            seen_rel_keys.add(key)
+            cit = _citation(rec, "edge")
+            rel = str(row.get("relation") or "related").replace("_", " ")
+            item_cites = [cit] if cit is not None else []
+            rel_info = {
+                "from_service": row.get("from_service"),
+                "to_service": row.get("to_service"),
+                "direction": row.get("direction"),
+                "relation": row.get("relation"),
+                "citation": cit.label() if cit is not None else None,
+            }
+            if row.get("from_service") == service and row.get("direction") == "upstream":
+                other = str(row.get("to_service"))
+                sentence = f"{cap_first(service)} depends on {other} as an upstream dependency of {service} ({rel})."
+            elif row.get("from_service") == service and row.get("direction") == "downstream":
+                other = str(row.get("to_service"))
+                sentence = f"{cap_first(service)} feeds {other} downstream ({rel}); {other} is a downstream consumer of {service} and could be affected if {service} degrades."
+            elif row.get("to_service") == service and row.get("direction") == "upstream":
+                other = str(row.get("from_service"))
+                sentence = f"{cap_first(other)} is an upstream input to {service} ({rel}); {other} provides this input to {service}."
+            else:
+                other = str(row.get("to_service") if row.get("from_service") == service else row.get("from_service"))
+                sentence = f"{cap_first(service)} and {other} have a recorded {str(row.get('direction') or 'related')} dependency ({rel})."
+            claim_basis = {
+                "from_service": row.get("from_service"),
+                "to_service": row.get("to_service"),
+                "direction": row.get("direction"),
+                "relation": row.get("relation"),
+                "edge_count": 1,
                 "upstream": upstream,
                 "downstream": downstream,
                 "inputs": inputs,
-                "relationships": relationships,
+                "relationships": [rel_info],
                 "potential_impact_only": True,
-            },
-            display_text=text,
-        )]
+                "impact_note": impact_note,
+            }
+            claims.append(Claim("dependency_impact", Outcome.ANSWERED, sentence, item_cites, {}, claim_basis, display_text=sentence))
+        return claims
     return [Claim(
         "dependency_impact",
         Outcome.ANSWERED,
@@ -1280,6 +1244,9 @@ def handle_db_request(req: AskRequest, *, conn: Connection, revision_id: int | N
         "question_kind": [t.name for t in tasks],
         "demo_persona_simulated": True,
     }
+    impact_notes = [c.basis["impact_note"] for c in claims if isinstance(c.basis, dict) and c.basis.get("impact_note")]
+    if impact_notes:
+        basis["impact_note"] = impact_notes[0]
     safe_next = "Use only cited evidence; contact incident commander for access/approval verification when needed."
     if any(c.claim_type == "rollback_authorization" and "not authorized" in c.text.lower() for c in claims):
         safe_next = "Do not execute rollback. Contact and verify with the incident commander; use approved diagnostics only."
