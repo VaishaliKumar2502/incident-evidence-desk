@@ -120,7 +120,7 @@ def test_untrusted_markup_in_passage_preserved_and_not_in_inline_js(monkeypatch)
 
 def test_demo_page_and_dashboard_served_and_fresh_request_changes_diagnostics():
     p = client.get('/')
-    assert p.status_code == 200 and 'Send fresh /ask request' in p.text
+    assert p.status_code == 200 and 'id="askBtn" type="button">Send</button>' in p.text
     d = client.get('/dashboard')
     assert d.status_code == 200
     r1 = client.post('/ask', json={"question": "Who owned checkout at 02:14?", "service_id": "checkout", "event_time": "2026-03-01T02:14:00Z", "demo_persona": "on_call_engineer"})

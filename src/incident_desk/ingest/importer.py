@@ -187,9 +187,6 @@ def import_source(conn: Connection, repo_root: Path, source_path: str, *, publis
         cur = repo.current_published_revision(conn)
         if cur:
             for m in repo.revision_members(conn, int(cur["revision_id"])):
-                # replace previous accepted version of the same physical source ID
-                if m["source_id"] == entry["source_id"] and m["status"] == "accepted":
-                    continue
                 if m["status"] == "accepted":
                     repo.add_revision_member(conn, revision_id, int(m["id"]), scenario_published_at_utc=m.get("scenario_published_at_utc") or (m.get("manifest_json") or {}).get("published_at_utc"))
         repo.add_revision_member(conn, revision_id, sv_id, scenario_published_at_utc=entry.get("published_at_utc"))

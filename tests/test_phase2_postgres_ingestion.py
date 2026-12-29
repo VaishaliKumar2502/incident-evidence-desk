@@ -402,10 +402,14 @@ def test_atomic_publish_visibility_two_connections(clean_db):
         cur_after = repo.current_published_revision(reader)
         assert int(cur_after["revision_id"]) != rev_before
         members = {f"{m['source_id']}@{m['version_id']}" for m in repo.revision_members(reader, int(cur_after["revision_id"]))}
-        # publish --source-path carries accepted members forward but replaces prior version of same source_id
-        assert "REG-CHECKOUT@v2" in members
-        assert "REG-CHECKOUT@v1" not in members
+        # A transfer retains its earlier interval for historical questions.
+        assert {"REG-CHECKOUT@v1", "REG-CHECKOUT@v2"}.issubset(members)
         assert "REG-CHECKOUT@v99-overlap" not in members
+        historical = repo.visible_ownership_as_known(
+            reader, revision_id=int(cur_after["revision_id"]), as_known_at_utc="2026-03-01T03:10:00Z",
+            service_id="checkout", event_time_utc="2026-03-01T02:14:00Z",
+        )
+        assert [row["owner_team"] for row in historical] == ["Team Blue"]
 
 
 def test_base_bundle_publish_registry_ownership_timeline(clean_db, monkeypatch, capsys):
@@ -442,3 +446,28 @@ def test_base_bundle_publish_registry_ownership_timeline(clean_db, monkeypatch, 
             )
             got = [(r["owner_team"], f"{r['source_id']}@{r['version_id']}#{r['span_id']}") for r in rows]
             assert got == want, f"at {known_at}: expected {want}, got {got}"
+
+
+def test_single_source_publish_retains_historical_owner(clean_db, monkeypatch, capsys):
+    import argparse
+
+    import scripts.phase2_ingest as cli
+
+    monkeypatch.setenv("INCIDENT_DESK_DATABASE_URL", clean_db)
+    for version in ("v1", "v2"):
+        path = f"data/corpus/base/registry/checkout_ownership_{version}.csv"
+        args = argparse.Namespace(source_path=path, bundle=None, scenario="canonical_base", note=None)
+        assert cli.cmd_publish(args) == 0
+        capsys.readouterr()
+
+    with connect(clean_db) as conn:
+        current = repo.current_published_revision(conn)
+        assert current is not None
+        revision_id = int(current["revision_id"])
+        members = {(m["source_id"], m["version_id"]) for m in repo.revision_members(conn, revision_id)}
+        assert {("REG-CHECKOUT", "v1"), ("REG-CHECKOUT", "v2")} <= members
+        blue = repo.visible_ownership_as_known(
+            conn, revision_id=revision_id, as_known_at_utc="2026-03-01T03:10:00Z",
+            service_id="checkout", event_time_utc="2026-03-01T02:14:00Z",
+        )
+        assert [(r["owner_team"], r["version_id"]) for r in blue] == [("Team Blue", "v1")]

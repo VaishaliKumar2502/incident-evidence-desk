@@ -168,7 +168,7 @@ def test_qr13_local_uvicorn_observation_window_not_public():
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             try:
-                httpx.get(f"{base}/health", timeout=0.5)
+                httpx.get(f"{base}/health", timeout=0.5, trust_env=False)
                 break
             except Exception:
                 time.sleep(0.05)
@@ -176,7 +176,7 @@ def test_qr13_local_uvicorn_observation_window_not_public():
         while time.monotonic() - start < results["window_s"]:
             t0 = time.perf_counter()
             try:
-                r = httpx.get(f"{base}/health", timeout=2.0)
+                r = httpx.get(f"{base}/health", timeout=2.0, trust_env=False)
                 results["health"].append((r.status_code, round((time.perf_counter() - t0) * 1000, 2)))
             except Exception:
                 results["errors"] += 1
@@ -187,18 +187,18 @@ def test_qr13_local_uvicorn_observation_window_not_public():
         cold = httpx.post(f"{base}/ask", json={
             "question": "Who owned checkout at 02:14?", "service_id": "checkout",
             "event_time": "2026-03-01T02:14:00Z", "demo_persona": "on_call_engineer",
-        }, timeout=5.0)
+        }, timeout=5.0, trust_env=False)
         results["cold_start_ms"] = round((time.perf_counter() - t0) * 1000, 2)
         assert cold.status_code == 200 and "Team Blue" in cold.json()["claims"][0]["citations"][0]["span_text"]
-        assert httpx.get(f"{base}/", timeout=2.0).status_code == 200
-        assert httpx.get(f"{base}/dashboard", timeout=2.0).status_code == 200
-        assert httpx.get(f"{base}/metrics", params={"persona": "on_call_engineer"}, timeout=2.0).json()["requests_total"] == 1
+        assert httpx.get(f"{base}/", timeout=2.0, trust_env=False).status_code == 200
+        assert httpx.get(f"{base}/dashboard", timeout=2.0, trust_env=False).status_code == 200
+        assert httpx.get(f"{base}/metrics", params={"persona": "on_call_engineer"}, timeout=2.0, trust_env=False).json()["requests_total"] == 1
         for _ in range(5):
             t0 = time.perf_counter()
             r = httpx.post(f"{base}/ask", json={
                 "question": "Who owned checkout at 02:14?", "service_id": "checkout",
                 "event_time": "2026-03-01T02:14:00Z", "demo_persona": "on_call_engineer",
-            }, timeout=5.0)
+            }, timeout=5.0, trust_env=False)
             results["warm_ms"].append(round((time.perf_counter() - t0) * 1000, 2))
             assert r.status_code == 200
     finally:

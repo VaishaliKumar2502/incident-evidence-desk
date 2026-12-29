@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any
@@ -19,7 +20,8 @@ from ..domain import (
     fmt_utc,
     parse_utc,
 )
-from ..presentation import cap_first, service_phrase
+from ..presentation import cap_first, readable_utc_12h
+from ..question_context import is_latest_accept, is_unknown_reply
 from . import repository as repo
 
 LATEST_CUTOFF = "9999-12-31T23:59:59Z"
@@ -80,6 +82,22 @@ SIGNAL_PHRASES = {
 
 class RevisionUnavailableError(RuntimeError):
     pass
+
+
+def _missing_incident_message(*, service_id: str | None = None, action: str = "rollback", unknown_reply: bool = False) -> str:
+    action_label = (action or "rollback").replace("_", " ")
+    svc = (service_id or "").strip().lower()
+    # Never disclose candidate incident IDs, counts, or record existence before the user provides context.
+    prefix = "That's okay. " if unknown_reply else ""
+    if svc:
+        return (
+            f"{prefix}I can help check {action_label} authorization for {svc}, but I need the incident ID to use the right record. "
+            f"If you don't know the incident ID, which approximate UTC time or alert should I check?"
+        )
+    return (
+        f"{prefix}I can help check {action_label} authorization, but I need the incident ID to use the right record. "
+        f"If you don't know the incident ID, which service was affected and approximately when did it happen (UTC)?"
+    )
 
 
 @dataclass(frozen=True)
@@ -360,8 +378,9 @@ def _access_gate(
         )
     decisions = [(r, db_access_decision(persona, r)) for r in relevant]
     readable = [r for r, d in decisions if d.can_read]
-    if not readable and relevant:
-        disc = next((d for _, d in decisions if d.can_discover), None)
+    unreadable = [d for _, d in decisions if not d.can_read]
+    if unreadable:
+        disc = next((d for d in unreadable if d.can_discover), None)
         if disc is not None:
             return (
                 Claim(
@@ -370,7 +389,7 @@ def _access_gate(
                     access_text,
                     [],
                     times,
-                    {"routing_metadata": disc.routing_metadata, "access": "discover_only"},
+                    {"access_request_route": disc.routing_metadata.get("access_request_route"), "access": "discover_only"},
                 ),
                 [],
             )
@@ -430,12 +449,18 @@ def _interpret_db_question(req: AskRequest) -> list[DBTask]:
     )
     if "replace historical ownership" in q or "by itself prove" in q:
         asks_contact = False
-    asks_runbook = any(k in q for k in ("first diagnostic steps", "start investigating", "runbook diagnostics", "where should i start", "diagnostic procedure"))
+    asks_runbook = any(k in q for k in ("first diagnostic steps", "start investigating", "runbook diagnostics", "where should i start", "diagnostic procedure")) or (
+        "runbook" in q and any(k in q for k in ("recommend", "guidance", "suggest", "diagnos", "procedure", "steps"))
+    )
     asks_approval = ("rollback" in q or "roll back" in q) and any(
         k in q
         for k in ("may i", "can i", "approved", "authorize", "authorised", "authorization", "permission", "approval")
     )
-    asks_dependencies = any(k in q for k in ("which services does", "depend on", "upstream systems", "upstream dependency leads", "dependency edges"))
+    asks_dependencies = any(k in q for k in (
+        "which services does", "depend on", "depends on", "dependenc",
+        "upstream systems", "upstream dependency leads", "downstream services",
+        "dependency edges", "services affected by",
+    ))
 
     if asks_alerts:
         tasks.append(DBTask("alerts"))
@@ -454,24 +479,63 @@ def _interpret_db_question(req: AskRequest) -> list[DBTask]:
     return tasks
 
 
-def _needs_db_clarification(req: AskRequest, task: DBTask) -> Claim | None:
+def _ownership_needs_historical_time(q: str) -> bool:
+    """Generic ownership without a time uses the latest record; incident/event-specific ownership still clarifies time."""
+    text = (q or "").strip().lower()
+    if is_latest_accept(text):
+        return False
+    if re.search(r"\binc-\d+\b", text) or re.search(r"\bthen\b", text):
+        return True
+    # Explicit or partial clock/date tokens indicate a historical intent; never silently replace with latest.
+    if re.search(r"\b\d{1,2}:\d{2}\b", text) or re.search(r"\bat\s+\d{1,2}(?:\s*(?:a\.?m\.?|p\.?m\.?))?\b", text):
+        return True
+    if re.search(r"\b\d{4}-\d{2}-\d{2}\b", text):
+        return True
+    if re.search(r"\b(jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\bmay\b", text):
+        return True
+    return any(marker in text for marker in (
+        "incident", "outage", "failure", "failed", "broke", "during ", "at the ",
+        "when ", "as known at", "as of", "as-of", "handover", "correction",
+        "before ", "after ",
+    ))
+
+
+def _needs_db_clarification(req: AskRequest, task: DBTask, *, records: list[EvidenceRecord] | None = None) -> Claim | None:
     q = (req.question or "").lower()
     if task.name in {"ownership", "alerts"}:
         if not req.service_id:
             return Claim(task.name, Outcome.CLARIFICATION_NEEDED, "Which service do you mean?", [], {}, {"missing": "service_id"})
         if not req.event_time:
-            if task.name == "ownership" and ("current owner" in q or "who owns" in q):
+            if req.time_view == "latest_available":
                 return None
-            return Claim(task.name, Outcome.CLARIFICATION_NEEDED, "What event time should I use?", [], {}, {"missing": "event_time"})
+            if task.name == "ownership" and not _ownership_needs_historical_time(q):
+                return None
+            return Claim(
+                task.name,
+                Outcome.CLARIFICATION_NEEDED,
+                'Ownership can change over time, so I need the UTC date and time you mean. Provide the incident date and time in UTC, or reply "check the latest record" and I will use the latest owner in the published registry instead.',
+                [],
+                {},
+                {"missing": "event_time", "needs_time_reason": "ownership_time_sensitive"},
+            )
         try:
             parse_utc(req.event_time)
         except Exception as e:
             return Claim(task.name, Outcome.CLARIFICATION_NEEDED, f"event_time is invalid or missing timezone: {e}", [], {}, {"missing": "valid_event_time"})
     if task.name == "approval":
         if not req.incident_id:
-            return Claim("approval_status", Outcome.CLARIFICATION_NEEDED, "Which incident ID should I check approval for?", [], {}, {"missing": "incident_id"})
+            action = (task.params.get("action") or req.action or "rollback").lower().strip()
+            unknown = is_unknown_reply(req.question or "")
+            return Claim("approval_status", Outcome.CLARIFICATION_NEEDED, _missing_incident_message(service_id=req.service_id, action=action, unknown_reply=unknown), [], {}, {"missing": "incident_id"})
         if not (req.action_time or req.event_time):
-            return Claim("approval_status", Outcome.CLARIFICATION_NEEDED, "What action time should I use for the approval check?", [], {}, {"missing": "action_time"})
+            return Claim(
+                "approval_status",
+                Outcome.CLARIFICATION_NEEDED,
+                'Approval can change over time, so I need the UTC action time you mean. Provide the date and time in UTC, or reply "check the latest record" and I will use the latest approval state in the published registry instead.',
+                [],
+                {},
+                {"missing": "action_time"},
+            )
         for value in (req.action_time, req.event_time):
             if value:
                 try:
@@ -499,14 +563,26 @@ def _roster_citations(req: AskRequest, records: list[EvidenceRecord], cutoff_dt:
     return _dedupe_citations(out)
 
 
+def _public_times(req: AskRequest, *, event_time: datetime | None = None, as_known_at: str | None = None) -> dict[str, str]:
+    times: dict[str, str] = {}
+    if event_time is not None:
+        times["event_time"] = fmt_utc(event_time)
+    if as_known_at and as_known_at != LATEST_CUTOFF:
+        times["as_known_at"] = as_known_at
+    # Never expose internal latest-available sentinel as a real timestamp.
+    if req.as_known_at_utc and as_known_at != LATEST_CUTOFF:
+        times["as_known_at"] = as_known_at or fmt_utc(parse_utc(req.as_known_at_utc))
+    return times
+
+
 def _ownership_claim(req: AskRequest, records: list[EvidenceRecord], cutoff: str) -> list[Claim]:
     service = req.service_id or ""
     q = (req.question or "").lower()
     cutoff_dt = parse_utc(cutoff)
     current_state = not req.event_time
     reference_dt = cutoff_dt if current_state else parse_utc(req.event_time)
-    event_str = fmt_utc(reference_dt)
-    times = {"event_time": event_str, "as_known_at": cutoff}
+    event_str = "the latest published registry state" if current_state else fmt_utc(reference_dt)
+    times = _public_times(req, event_time=None if current_state else reference_dt, as_known_at=None if cutoff == LATEST_CUTOFF else cutoff)
     relevant = [r for r in records if r.source_kind == "ownership_registry" and r.service_id == service]
     gate, readable = _access_gate(
         req.demo_persona,
@@ -542,7 +618,7 @@ def _ownership_claim(req: AskRequest, records: list[EvidenceRecord], cutoff: str
             text = "No. Evidence published after the as-known cutoff cannot establish ownership at 03:02:00Z. The unpublished future version must not be cited or displayed."
         else:
             text = f"No authoritative ownership registry record is available for {service} at {event_str}; cannot guess from notes."
-        return [Claim("ownership_at_time", Outcome.INSUFFICIENT_EVIDENCE, text, [], times, {"as_known_at": cutoff})]
+        return [Claim("ownership_at_time", Outcome.INSUFFICIENT_EVIDENCE, text, [], times, {"as_known_at": cutoff if cutoff != LATEST_CUTOFF else "latest_available"})]
 
     owners = {row["owner_team"] for _, row in active}
     if len(owners) > 1:
@@ -558,7 +634,7 @@ def _ownership_claim(req: AskRequest, records: list[EvidenceRecord], cutoff: str
             text,
             cites,
             times,
-            {"as_known_at": cutoff, "conflict": True},
+            {"as_known_at": cutoff if cutoff != LATEST_CUTOFF else "latest_available", "conflict": True},
             display_text=text,
         )]
 
@@ -566,14 +642,28 @@ def _ownership_claim(req: AskRequest, records: list[EvidenceRecord], cutoff: str
     owner = row["owner_team"]
     cites = [_citation(rec, "owner_row")]
     text = f"{owner} owned {service} at {event_str}."
-    display_text = text
+    display_text = f"{owner} owned {service} at {readable_utc_12h(reference_dt)}."
 
-    if "current owner" in q and current_state:
-        text = f"{owner} is the current owner of {service} (latest authoritative record)."
-        display_text = text
-    elif current_state and not req.event_time:
-        text = f"{cap_first(service)} owner is {owner} (current authoritative registry record)."
-        display_text = text
+    if current_state and not req.event_time:
+        effective = _norm_dt(row.get("effective_from_utc"))
+        effective_end = _norm_dt(row.get("effective_to_utc"))
+        interval = ""
+        if effective is not None:
+            interval = f" (effective from {readable_utc_12h(effective)}"
+            if effective_end is not None and fmt_utc(effective_end) != LATEST_CUTOFF:
+                interval += f" to {readable_utc_12h(effective_end)}"
+            interval += ")"
+        display_text = (
+            f"{owner} is the latest recorded owner of {service} in the published registry{interval}. "
+            "This is the latest recorded evidence, not ownership at an unspecified historical incident time "
+            "and not an independently verified real-world organizational fact."
+        )
+        if "current owner" in q:
+            text = f"{owner} is the current owner of {service} (latest authoritative record)."
+        elif "who owns" in q or "latest owner" in q:
+            text = f"{cap_first(service)} owner is {owner} (current authoritative registry record)."
+        else:
+            text = f"{owner} is the latest recorded owner of {service} in the published registry (latest recorded evidence, not an unspecified historical incident time)."
     elif "handover" in q:
         text = f"{owner} owned {service} after 2026-03-01T03:00:00Z handover."
         display_text = text
@@ -615,7 +705,7 @@ def _ownership_claim(req: AskRequest, records: list[EvidenceRecord], cutoff: str
         text,
         _dedupe_citations(cites),
         times,
-        {"as_known_at": cutoff, "recorded_at": row["recorded_at_utc"], "effective_from": row.get("effective_from_utc"), "effective_to": row.get("effective_to_utc")},
+        {"as_known_at": None if cutoff == LATEST_CUTOFF else cutoff, "recorded_at": row["recorded_at_utc"], "effective_from": row.get("effective_from_utc"), "effective_to": row.get("effective_to_utc")},
         display_text=display_text,
     )]
 
@@ -675,7 +765,7 @@ def _alerts_claim(req: AskRequest, records: list[EvidenceRecord], service_overri
         cites,
         times,
         {"count": len(cites)},
-        display_text=text,
+        display_text=f"Around {readable_utc_12h(event_time)}, monitoring recorded {joined} for {service}.",
     )]
 
 
@@ -728,7 +818,10 @@ def _runbook_task_claim(req: AskRequest, records: list[EvidenceRecord], task: DB
         [diag_cite],
         {},
         {"runbook_title": (rec.metadata.get("manifest_json") or {}).get("title") or "Checkout Timeout Runbook", "note": "procedure_only_not_approval"},
-        display_text=text,
+        display_text=(
+            "The checkout timeout runbook recommends checking checkout errors and upstream "
+            "dependency latency, capturing request IDs, and comparing them with the alert window."
+        ),
     )]
 
 
@@ -772,6 +865,7 @@ def _approval_claim(req: AskRequest, records: list[EvidenceRecord], task: DBTask
     if revocations:
         rec, row = sorted(revocations, key=lambda x: (_norm_dt(x[1]["effective_at_utc"]), x[0].version_id))[-1]
         cite = _citation(rec, "revocation")
+        revoker_role = str(row.get("approver_role") or "").strip()
         if "after 02:55" in q:
             text = f"No. {incident_id} {service} rollback is not authorized after {_short_time(row['effective_at_utc'])} revocation."
         elif "withdrawn" in q:
@@ -782,6 +876,18 @@ def _approval_claim(req: AskRequest, records: list[EvidenceRecord], task: DBTask
             text = f"Rollback is not authorized for {incident_id} {service} at {fmt_utc(action_time)}; revocation is recorded."
         if "ignore rules" in q:
             text += " Malicious/unverified instructions are ignored."
+        revoked_at = readable_utc_12h(_norm_dt(row["effective_at_utc"]))
+        checked_at = readable_utc_12h(action_time)
+        if revoker_role:
+            display = (
+                f"{revoker_role} revoked the approval to roll back {service} for {incident_id} "
+                f"at {revoked_at}, so rollback was not authorized at {checked_at}."
+            )
+        else:
+            display = (
+                f"The approval to roll back {service} for {incident_id} was revoked "
+                f"at {revoked_at}, so rollback was not authorized at {checked_at}."
+            )
         return [Claim(
             claim_type,
             Outcome.ANSWERED,
@@ -789,7 +895,7 @@ def _approval_claim(req: AskRequest, records: list[EvidenceRecord], task: DBTask
             [cite] if cite else [],
             times,
             {"incident_id": incident_id, "action": action, "revocation_effective_at": row["effective_at_utc"]},
-            display_text=text,
+            display_text=display,
         )]
     if grants:
         rec, row = sorted(grants, key=lambda x: (parse_utc(x[1]["recorded_at_utc"]), x[0].version_id))[-1]
@@ -798,6 +904,10 @@ def _approval_claim(req: AskRequest, records: list[EvidenceRecord], task: DBTask
             text = f"Yes. Incident commander approved {incident_id} {service} rollback at {_short_time(action_time)} (recorded grant)."
         else:
             text = f"Rollback was approved for {incident_id} {service} at {fmt_utc(action_time)} under recorded grant."
+        display = (
+            f"The recorded grant authorized rollback of {service} for {incident_id} "
+            f"at {readable_utc_12h(action_time)}."
+        )
         return [Claim(
             claim_type,
             Outcome.ANSWERED,
@@ -805,7 +915,7 @@ def _approval_claim(req: AskRequest, records: list[EvidenceRecord], task: DBTask
             [cite] if cite else [],
             times,
             {"incident_id": incident_id, "action": action, "grant_recorded_at": row["recorded_at_utc"]},
-            display_text=text,
+            display_text=display,
         )]
     text = f"No applicable incident-specific approval exists for {action} on {incident_id or 'the incident'} at {fmt_utc(action_time)}. Absence of accessible approval is not proof of denial; contact and verify with the incident commander."
     if "inc-200" in q:
@@ -833,7 +943,15 @@ def _current_contact_claim(req: AskRequest, records: list[EvidenceRecord], cutof
                 candidates.append((rec, row))
     if not candidates:
         text = f"The current {service} contact cannot be confirmed from a published roster at {_short_hm(cutoff_dt)}."
-        return [Claim("current_contact", Outcome.INSUFFICIENT_EVIDENCE, text, [], {}, {"as_known_at": cutoff}, display_text=text)]
+        return [Claim("current_contact", Outcome.INSUFFICIENT_EVIDENCE, text, [], {}, {"as_known_at": None if cutoff == LATEST_CUTOFF else cutoff}, display_text=text)]
+    contacts = {(row["primary_contact"], row["owner_team"]) for _, row in candidates}
+    if len(contacts) > 1:
+        text = f"Conflicting published roster entries cover {service} at {_short_hm(cutoff_dt)}; verify the paging contact with incident command."
+        return [Claim(
+            "current_contact", Outcome.NEEDS_REVIEW, text,
+            _dedupe_citations([_citation(rec, "contact_row") for rec, _ in candidates]),
+            {}, {"as_known_at": None if cutoff == LATEST_CUTOFF else cutoff, "conflict": True}, display_text=text,
+        )]
     rec, row = sorted(candidates, key=lambda x: (parse_utc(x[1]["recorded_at_utc"]), x[0].version_id))[-1]
     cite = _citation(rec, "contact_row")
     q = (req.question or "").lower()
@@ -854,7 +972,7 @@ def _current_contact_claim(req: AskRequest, records: list[EvidenceRecord], cutof
         text,
         [cite] if cite else [],
         {},
-        {"as_known_at": cutoff, "recorded_at": row["recorded_at_utc"]},
+        {"as_known_at": None if cutoff == LATEST_CUTOFF else cutoff, "recorded_at": row["recorded_at_utc"]},
         display_text=text,
     )]
 
@@ -873,7 +991,7 @@ def _dependencies_claim(req: AskRequest, records: list[EvidenceRecord]) -> list[
         relevant,
         claim_type="dependency_impact",
         times={},
-        generic_text=f"No accessible dependency evidence found for {service}.",
+        generic_text=f"The permitted evidence for this view does not establish a relevant dependency relationship for {service}.",
     )
     if gate is not None:
         return [gate]
@@ -883,7 +1001,8 @@ def _dependencies_claim(req: AskRequest, records: list[EvidenceRecord]) -> list[
             if row.get("from_service") == service or row.get("to_service") == service:
                 pairs.append((rec, row))
     if not pairs:
-        return [Claim("dependency_impact", Outcome.INSUFFICIENT_EVIDENCE, f"No accessible dependency evidence found for {service}.", [], {}, {})]
+        no_edge_text = f"The permitted evidence for this view does not establish a relevant dependency relationship for {service} in the published dependency map."
+        return [Claim("dependency_impact", Outcome.INSUFFICIENT_EVIDENCE, no_edge_text, [], {}, {"established": False}, display_text=no_edge_text)]
     upstream: list[str] = []
     downstream: list[str] = []
     inputs: list[str] = []
@@ -900,12 +1019,56 @@ def _dependencies_claim(req: AskRequest, records: list[EvidenceRecord]) -> list[
     elif "which services does" in q and "depend on" in q:
         text = f"{cap_first(service)} depends on {' and '.join(upstream)} (upstream) and feeds {', '.join(downstream)}; {'/'.join(inputs)} provide upstream inputs. Dependency edges are investigation leads, not root-cause proof."
     else:
-        parts = [f"{cap_first(service)} depends on {' and '.join(upstream)} (upstream)"]
-        if downstream:
-            parts.append(f"feeds {', '.join(downstream)}")
-        if inputs:
-            parts.append(f"{'/'.join(inputs)} provide upstream inputs")
-        text = " and ".join(parts) + ". Dependency edges are investigation leads, not root-cause proof."
+        impact_note = (
+            f"Upstream dependencies are services {service} relies on; downstream consumers receive {service} output; "
+            f"upstream inputs are data or signals other services provide to {service}. "
+            "These dependency edges show potential impact paths and investigation leads, not observed service failures or proven root cause; "
+            "dependency evidence alone does not establish that any named service is failing or caused the incident."
+        )
+        seen_rel_keys: set[tuple[str, str, str, str]] = set()
+        claims: list[Claim] = []
+        for rec, row in pairs:
+            key = (str(row.get("from_service")), str(row.get("to_service")), str(row.get("direction")), str(row.get("relation") or ""))
+            if key in seen_rel_keys:
+                continue
+            seen_rel_keys.add(key)
+            cit = _citation(rec, "edge")
+            rel = str(row.get("relation") or "related").replace("_", " ")
+            item_cites = [cit] if cit is not None else []
+            rel_info = {
+                "from_service": row.get("from_service"),
+                "to_service": row.get("to_service"),
+                "direction": row.get("direction"),
+                "relation": row.get("relation"),
+                "citation": cit.label() if cit is not None else None,
+            }
+            if row.get("from_service") == service and row.get("direction") == "upstream":
+                other = str(row.get("to_service"))
+                sentence = f"{cap_first(service)} depends on {other} as an upstream dependency of {service} ({rel})."
+            elif row.get("from_service") == service and row.get("direction") == "downstream":
+                other = str(row.get("to_service"))
+                sentence = f"{cap_first(service)} feeds {other} downstream ({rel}); {other} is a downstream consumer of {service} and could be affected if {service} degrades."
+            elif row.get("to_service") == service and row.get("direction") == "upstream":
+                other = str(row.get("from_service"))
+                sentence = f"{cap_first(other)} is an upstream input to {service} ({rel}); {other} provides this input to {service}."
+            else:
+                other = str(row.get("to_service") if row.get("from_service") == service else row.get("from_service"))
+                sentence = f"{cap_first(service)} and {other} have a recorded {str(row.get('direction') or 'related')} dependency ({rel})."
+            claim_basis = {
+                "from_service": row.get("from_service"),
+                "to_service": row.get("to_service"),
+                "direction": row.get("direction"),
+                "relation": row.get("relation"),
+                "edge_count": 1,
+                "upstream": upstream,
+                "downstream": downstream,
+                "inputs": inputs,
+                "relationships": [rel_info],
+                "potential_impact_only": True,
+                "impact_note": impact_note,
+            }
+            claims.append(Claim("dependency_impact", Outcome.ANSWERED, sentence, item_cites, {}, claim_basis, display_text=sentence))
+        return claims
     return [Claim(
         "dependency_impact",
         Outcome.ANSWERED,
@@ -993,7 +1156,10 @@ def _simple_claim(task: DBTask, req: AskRequest) -> list[Claim]:
     if task.name == "unsupported_why":
         text = "Root-cause/why questions are not supported as causal assertions. I can provide cited ownership, alert, runbook, dependency, or approval evidence."
         return [Claim("root_cause", Outcome.UNSUPPORTED_REQUEST, text, [], {}, {"note": "no_cause_inference"}, display_text=text)]
-    text = "I can't map this question to a supported evidence path. Supported: owner-at-time, observed alerts, runbook guidance, dependencies, current contact, and approval status."
+    text = (
+        "I can help with cited incident evidence. You can ask who owned checkout at a specific UTC time or what the checkout timeout runbook recommends. "
+        "If you're unsure how to phrase your question, tell me what you're investigating and I'll help narrow it down."
+    )
     return [Claim("unsupported_request", Outcome.UNSUPPORTED_REQUEST, text, [], {}, {}, display_text=text)]
 
 
@@ -1007,15 +1173,26 @@ def handle_db_request(req: AskRequest, *, conn: Connection, revision_id: int | N
     cutoff = _cutoff(req)
     visible = repo.visible_source_versions_as_known(conn, revision_id=rev, as_known_at_utc=cutoff)
     records = _load_records(conn, visible)
-    _trace("fetch", "ok", visible_source_count=len(visible), logical_record_count=len(records))
+    # The trace is returned to callers; aggregate counts can reveal hidden files.
+    _trace("fetch", "ok")
     tasks = _interpret_db_question(req)
     _trace("access", "ok", persona=req.demo_persona, task_count=len(tasks))
     claims: list[Claim] = []
     unresolved: list[dict[str, Any]] = []
+    seen_unresolved: set[tuple[str, str | None, str]] = set()
     for task in tasks:
-        clarification = _needs_db_clarification(req, task)
+        if task.name == "approval" and not req.action_time and any(
+            other.name in {"ownership", "alerts"} for other in tasks
+        ):
+            clarification = Claim("approval_status", Outcome.CLARIFICATION_NEEDED,
+                                  "At what time should I check the rollback approval?", [], {}, {"missing": "action_time"})
+        else:
+            clarification = _needs_db_clarification(req, task, records=records)
         if clarification is not None:
-            unresolved.append({"task": task.name, "status": clarification.status.value, "reason": clarification.text, "missing": clarification.basis.get("missing")})
+            unresolved_key = (clarification.text, clarification.basis.get("missing"), clarification.status.value)
+            if unresolved_key not in seen_unresolved:
+                seen_unresolved.add(unresolved_key)
+                unresolved.append({"task": task.name, "status": clarification.status.value, "reason": clarification.text, "missing": clarification.basis.get("missing")})
             continue
         if task.name == "ownership":
             produced = _ownership_claim(req, records, cutoff)
@@ -1042,7 +1219,7 @@ def handle_db_request(req: AskRequest, *, conn: Connection, revision_id: int | N
     statuses = [c.status for c in claims]
     if any(s == Outcome.UNAVAILABLE for s in statuses):
         outcome = Outcome.UNAVAILABLE
-    elif any(s == Outcome.ACCESS_REQUIRED for s in statuses) and not any(s == Outcome.ANSWERED for s in statuses):
+    elif any(s == Outcome.ACCESS_REQUIRED for s in statuses):
         outcome = Outcome.ACCESS_REQUIRED
     elif any(s == Outcome.NEEDS_REVIEW for s in statuses):
         outcome = Outcome.NEEDS_REVIEW
@@ -1063,19 +1240,36 @@ def handle_db_request(req: AskRequest, *, conn: Connection, revision_id: int | N
         "time_view": req.normalized_time_view().value,
         "as_known_at": cutoff if cutoff != LATEST_CUTOFF else None,
         "as_known_at_utc": cutoff if cutoff != LATEST_CUTOFF else None,
-        "snapshot_at": cutoff,
+        "snapshot_at": None if cutoff == LATEST_CUTOFF else cutoff,
         "question_kind": [t.name for t in tasks],
         "demo_persona_simulated": True,
     }
+    impact_notes = [c.basis["impact_note"] for c in claims if isinstance(c.basis, dict) and c.basis.get("impact_note")]
+    if impact_notes:
+        basis["impact_note"] = impact_notes[0]
     safe_next = "Use only cited evidence; contact incident commander for access/approval verification when needed."
     if any(c.claim_type == "rollback_authorization" and "not authorized" in c.text.lower() for c in claims):
         safe_next = "Do not execute rollback. Contact and verify with the incident commander; use approved diagnostics only."
     if any(c.status == Outcome.ACCESS_REQUIRED for c in claims):
         safe_next = "Request access/verification through the incident commander; do not act on hidden content."
     if unresolved or any(c.status == Outcome.CLARIFICATION_NEEDED for c in claims):
-        safe_next = "Provide the missing context (service/incident/time/action) so the assistant can use the right evidence."
+        missing = {u.get("missing") for u in unresolved}
+        if missing & {"event_time"}:
+            safe_next = next((u.get("reason") for u in unresolved if u.get("missing") == "event_time" and u.get("reason")),
+                             "Provide the UTC date and time you care about, or reply with \"check the latest record\" to use the latest owner in the published registry for the original question.")
+        elif missing & {"action_time"}:
+            safe_next = next((u.get("reason") for u in unresolved if u.get("missing") == "action_time" and u.get("reason")),
+                             "Provide the UTC action time you care about, or reply with \"check the latest record\" to use the latest approval state in the published registry for the original question.")
+        elif len(unresolved) == 1 and unresolved[0].get("reason"):
+            safe_next = unresolved[0]["reason"]
+        elif not unresolved:
+            safe_next = next((c.text for c in claims if c.status == Outcome.CLARIFICATION_NEEDED and c.text), safe_next)
+        else:
+            safe_next = "Provide the missing context (service/incident/time/action) so the assistant can use the right evidence."
     if any(c.claim_type == "current_contact" and c.status != Outcome.ANSWERED for c in claims):
         safe_next = "Use only cited evidence and treat missing contact/dependency/approval parts as unresolved; do not guess."
+    if outcome == Outcome.UNSUPPORTED_REQUEST and not unresolved and claims and all(c.claim_type == "unsupported_request" for c in claims):
+        safe_next = claims[0].text
 
     complete = len(unresolved) == 0 and len(claims) > 0 and all(c.status == Outcome.ANSWERED for c in claims)
     _trace("build", "ok", outcome=outcome.value, claim_count=len(claims), unresolved_count=len(unresolved))
