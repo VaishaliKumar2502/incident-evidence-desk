@@ -1208,3 +1208,296 @@ def test_closeout_history_page_policy_copy(client):
     assert "not user authentication" in page
     assert 'id="restoringStatus"' in page
     assert "data-conversation-id" in page
+
+
+
+def test_rollback_clarification_unknown_incident_id_is_helpful_and_continues(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    original = "Can I roll back?"
+    first = client.post("/ask", headers=headers, json={
+        "demo_persona": "on_call_engineer", "question": original,
+    }).json()
+    assert first["outcome"] == "CLARIFICATION_NEEDED" and first["complete"] is False
+    cid = first["conversation_id"]
+    assert cid
+    assert first["conversation"]["pending_question"] == original
+    assert first["conversation"]["pending_missing"] == "incident_id"
+
+    unknown = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "No idea.",
+    }).json()
+    assert unknown["outcome"] == "CLARIFICATION_NEEDED" and unknown["complete"] is False
+    assert unknown["conversation_id"] == cid
+    assert unknown["conversation"]["pending_question"] == original
+    assert unknown["conversation"]["pending_missing"] == "incident_id"
+    dump = json.dumps(unknown)
+    assert "start a new question" not in dump.lower()
+    assert "No problem. Please provide the missing detail" not in dump
+    assert "incident id" in dump.lower()
+    assert "service" in dump.lower()
+
+    reopen = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers).json()
+    assistants = [m for m in reopen["messages"] if m["role"] == "assistant"]
+    assert len(assistants) == 2
+    assert assistants[1]["content"]
+    assert assistants[1]["content"].count("?") <= 1
+    assert "start a new question" not in assistants[1]["content"].lower()
+
+    # Continue by supplying the incident ID: original rollback intent is preserved.
+    continued = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "INC-104",
+    }).json()
+    assert continued["outcome"] != "UNSUPPORTED_REQUEST"
+    assert continued["conversation"]["pending_missing"] != "incident_id"
+    assert continued["conversation"]["pending_question"] == original
+
+
+def test_incident_id_clarification_candidate_disambiguation_and_no_authorization_claim():
+    from datetime import datetime, timezone
+
+    from incident_desk.db.ask import DBTask, _candidate_incidents_for_approval, _needs_db_clarification
+    from incident_desk.domain import AskRequest, EvidenceRecord, Outcome, Span
+
+    def grant(source_id: str, incident: str, service: str, action: str = "rollback") -> EvidenceRecord:
+        return EvidenceRecord(
+            source_id=source_id, version_id="v1", source_kind="approval_grant",
+            service_id=service, recorded_at=datetime(2026, 3, 1, 2, 45, tzinfo=timezone.utc),
+            metadata={"effective_access_rule": "internal_on_call", "rows": [{
+                "incident_id": incident, "service_id": service, "action": action,
+                "approved": True, "signed": True, "signature_valid": True,
+                "approval_status": "approved",
+                "recorded_at_utc": "2026-03-01T02:45:00Z",
+                "effective_from_utc": "2026-03-01T02:45:00Z",
+                "effective_to_utc": "2026-03-01T03:00:00Z",
+            }]},
+            spans={"grant": Span("grant", f"{source_id} grant", "json:$.text")},
+        )
+
+    g104 = grant("APR-INC104-ROLLBACK", "INC-104", "checkout")
+    g105 = grant("APR-INC105-ROLLBACK", "INC-105", "checkout")
+    g200 = grant("APR-INC200-CACHE-PURGE", "INC-200", "catalog", action="cache_purge")
+    task = DBTask("approval", {"action": "rollback"})
+
+    # Uniquely supported incident match: candidate is suggested, never asserted as authorized.
+    req_one = AskRequest(question="Can I roll back?", service_id="checkout", demo_persona="on_call_engineer")
+    claim_one = _needs_db_clarification(req_one, task, records=[g104, g200])
+    assert claim_one is not None and claim_one.status == Outcome.CLARIFICATION_NEEDED
+    assert "INC-104" in claim_one.text
+    assert "please reply with that incident ID" in claim_one.text
+    assert claim_one.text.count("?") <= 1
+    lowered = claim_one.text.lower()
+    assert "authorized" not in lowered and "approved rollback" not in lowered
+
+    # Ambiguous: two matching incidents for checkout -> disambiguation without picking one.
+    claim_multi = _needs_db_clarification(req_one, task, records=[g104, g105])
+    assert claim_multi is not None
+    assert "INC-104" in claim_multi.text and "INC-105" in claim_multi.text
+    assert "Which incident ID should I check?" in claim_multi.text
+    assert "authorized" not in claim_multi.text.lower()
+
+    # Guiding hints by service, approximate UTC time, or alert/symptom.
+    with_svc = _needs_db_clarification(
+        AskRequest(question="Can I roll back?", service_id="checkout", demo_persona="on_call_engineer"),
+        task, records=[],
+    )
+    assert "checkout" in with_svc.text and "UTC" in with_svc.text and "alert" in with_svc.text
+
+    no_svc = _needs_db_clarification(
+        AskRequest(question="Can I roll back?", demo_persona="on_call_engineer"), task, records=[],
+    )
+    assert "what service is affected" in no_svc.text.lower()
+    assert "start a new question" not in (with_svc.text + no_svc.text).lower()
+
+    # No-access persona never receives incident IDs in candidate suggestions.
+    pub_cands = _candidate_incidents_for_approval(
+        AskRequest(question="Can I roll back?", demo_persona="public"), [g104, g200], action="rollback",
+    )
+    assert pub_cands == []
+    pub_claim = _needs_db_clarification(
+        AskRequest(question="Can I roll back?", demo_persona="public"), task, records=[g104, g200],
+    )
+    assert "INC-104" not in pub_claim.text and "INC-200" not in pub_claim.text
+
+    # Authorization still requires incident, action time and valid grant/revocation evidence.
+    auth = _needs_db_clarification(
+        AskRequest(question="Can I roll back?", incident_id="INC-104", service_id="checkout",
+                   demo_persona="on_call_engineer"),
+        task, records=[g104],
+    )
+    assert auth is not None and auth.basis["missing"] == "action_time"
+
+
+def test_unrelated_new_question_during_pending_clarification_is_new_intent_without_deleting_history(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    first = client.post("/ask", headers=headers, json={
+        "demo_persona": "on_call_engineer", "question": "Can I roll back?",
+    }).json()
+    cid = first["conversation_id"]
+    no_idea = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "No idea.",
+    }).json()
+    assert no_idea["conversation"]["pending_question"] == "Can I roll back?"
+
+    unrelated = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer",
+        "question": "What does the checkout timeout runbook recommend?",
+    }).json()
+    assert unrelated["outcome"] == "ANSWERED" and unrelated["complete"] is True
+    assert unrelated["conversation_id"] == cid
+    assert unrelated["basis"]["question_kind"] == ["runbook_procedure"]
+    assert "runbook" in unrelated["claims"][0]["claim_type"]
+
+    reopened = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers).json()
+    user_msgs = [m["content"] for m in reopened["messages"] if m["role"] == "user"]
+    assert user_msgs == ["Can I roll back?", "No idea.", "What does the checkout timeout runbook recommend?"]
+
+
+def test_helpful_fallback_no_duplicate_clarification_or_fallback_text(client):
+    r = client.post("/ask", json={"question": "What is your name?", "demo_persona": "on_call_engineer"})
+    p = r.json()
+    assert p["outcome"] == "UNSUPPORTED_REQUEST"
+    texts = [(c.get("display_text") or c.get("text") or "") for c in p["claims"]]
+    expected = (
+        "I can help with cited incident evidence. You can ask who owned checkout at a specific UTC time "
+        "or what the checkout timeout runbook recommends. If you're unsure how to phrase your question, "
+        "tell me what you're investigating and I'll help narrow it down."
+    )
+    assert expected in texts
+    assert len(texts) == len(set(texts))
+
+    # Fallback inside a conversation must not be repeated across claim and safe_next_step.
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    conv = client.post("/ask", headers=headers, json={
+        "question": "What is your name?", "demo_persona": "on_call_engineer",
+    }).json()
+    cid = conv["conversation_id"]
+    reopened = client.get(f"/conversations/{cid}?persona=on_call_engineer", headers=headers).json()
+    assistants = [m for m in reopened["messages"] if m["role"] == "assistant"]
+    assert len(assistants) == 1
+    assert assistants[0]["content"] == expected
+    assert assistants[0]["content"].count("I can help with cited incident evidence.") == 1
+
+
+def test_conversation_titles_stable_truncated_duplicate_allowed_and_metadata(client):
+    token = uuid.uuid4().hex
+    headers = {"X-Demo-Session": token}
+    first_q = "  Can I roll back?" + (" extra context " * 10)
+    expected_title = " ".join(first_q.strip().split())[:77].rstrip() + "..."
+
+    conv1 = client.post("/ask", headers=headers, json={
+        "question": first_q, "demo_persona": "on_call_engineer",
+    }).json()
+    cid1 = conv1["conversation_id"]
+    # Follow-up must not rename the conversation and must preserve title.
+    client.post("/ask", headers=headers, json={
+        "conversation_id": cid1, "demo_persona": "on_call_engineer",
+        "question": "Can I roll back?",
+    })
+
+    conv2 = client.post("/ask", headers=headers, json={
+        "question": "Can I roll back?", "demo_persona": "on_call_engineer",
+    }).json()
+    cid2 = conv2["conversation_id"]
+    assert cid1 != cid2
+
+    # An unsaved conversation with zero user messages is never auto-created or returned in list.
+    empty_resp = client.post("/conversations", headers=headers, json={"persona": "on_call_engineer"})
+    assert empty_resp.status_code == 201
+    empty_id = empty_resp.json()["conversation_id"]
+
+    listed = client.get("/conversations?persona=on_call_engineer", headers=headers).json()["conversations"]
+    ids = [c["conversation_id"] for c in listed]
+    assert empty_id not in ids
+    assert cid1 in ids and cid2 in ids
+    row1 = next(c for c in listed if c["conversation_id"] == cid1)
+    row2 = next(c for c in listed if c["conversation_id"] == cid2)
+    assert row1["first_question"] == expected_title
+    assert row2["first_question"] == "Can I roll back?"
+    assert row1["message_count"] == 4 and row2["message_count"] == 2
+    r1_open = client.get(f"/conversations/{cid1}?persona=on_call_engineer", headers=headers).json()
+    last1 = [m for m in r1_open["messages"] if m["role"] in {"user", "assistant"}][-1]
+    assert row1["preview"] == last1["content"][:160]
+    assert row1["created_at"] and row1["updated_at"]
+    assert row2["created_at"] and row2["updated_at"]
+
+    # Repeating the exact same title for a third conversation is allowed and keyed by its own ID.
+    conv3 = client.post("/ask", headers=headers, json={
+        "question": "Can I roll back?", "demo_persona": "on_call_engineer",
+    }).json()
+    cid3 = conv3["conversation_id"]
+    assert cid3 not in {cid1, cid2}
+    listed_again = client.get("/conversations?persona=on_call_engineer", headers=headers).json()["conversations"]
+    by_id = {c["conversation_id"]: c for c in listed_again}
+    assert by_id[cid2]["first_question"] == "Can I roll back?"
+    assert by_id[cid3]["first_question"] == "Can I roll back?"
+    assert by_id[cid2]["conversation_id"] != by_id[cid3]["conversation_id"]
+    # Reopening by conversation ID returns each conversation's own messages only.
+    r1 = client.get(f"/conversations/{cid1}?persona=on_call_engineer", headers=headers).json()
+    assert r1["messages"][0]["content"] == first_q
+    r3 = client.get(f"/conversations/{cid3}?persona=on_call_engineer", headers=headers).json()
+    assert r3["messages"][0]["content"] == "Can I roll back?"
+
+
+def test_rollback_clarification_with_service_hint_continues_to_incident_resolution(client):
+    headers = {"X-Demo-Session": uuid.uuid4().hex}
+    r1 = client.post("/ask", headers=headers, json={
+        "question": "Can I roll back?", "demo_persona": "on_call_engineer",
+    }).json()
+    assert r1["outcome"] == "CLARIFICATION_NEEDED"
+    cid = r1["conversation_id"]
+    r2 = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer",
+        "question": "checkout around 2:45 a.m. UTC on 1 March 2026",
+    }).json()
+    assert r2["outcome"] == "CLARIFICATION_NEEDED"
+    assert r2["conversation"]["pending_question"] == "Can I roll back?"
+    assert "start a new question" not in json.dumps(r2).lower()
+
+
+def test_rollback_clarification_end_to_end_requires_time_and_evidence(client):
+    headers = {"X-Demo-Session": uuid.uuid4().hex}
+    s1 = client.post("/ask", headers=headers, json={
+        "question": "Can I roll back checkout?", "demo_persona": "on_call_engineer",
+    }).json()
+    assert s1["outcome"] == "CLARIFICATION_NEEDED"
+    cid = s1["conversation_id"]
+    s2 = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "No idea.",
+    }).json()
+    assert s2["outcome"] == "CLARIFICATION_NEEDED"
+    assert "start a new question" not in json.dumps(s2).lower()
+    # Suggested candidate INC-104 from accessible evidence is never an authorization claim.
+    assert "rollback is authorized" not in json.dumps(s2).lower()
+    assert "You can roll back" not in json.dumps(s2)
+
+    s3 = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer", "question": "INC-104",
+    }).json()
+    assert s3["outcome"] == "CLARIFICATION_NEEDED"
+    assert s3["conversation"]["pending_missing"] == "action_time"
+    assert s3["conversation"]["pending_question"] == "Can I roll back checkout?"
+
+    # Without revocation (02:50) rollback is approved with grant citation.
+    s4_ok = client.post("/ask", headers=headers, json={
+        "conversation_id": cid, "demo_persona": "on_call_engineer",
+        "question": "2:50 a.m. UTC on 1 March 2026",
+    }).json()
+    assert s4_ok["outcome"] == "ANSWERED" and s4_ok["complete"] is True
+    assert "INC-104" in _display(s4_ok)
+    assert _cites(s4_ok) == ["APR-INC104-ROLLBACK@v1#grant"]
+
+    # Fresh conversation for post-revocation (03:10) asks revocation not authorized.
+    r1 = client.post("/ask", headers=headers, json={
+        "question": "Can I roll back checkout for INC-104?", "demo_persona": "on_call_engineer",
+    }).json()
+    assert r1["outcome"] == "CLARIFICATION_NEEDED"
+    rcid = r1["conversation_id"]
+    r2 = client.post("/ask", headers=headers, json={
+        "conversation_id": rcid, "demo_persona": "on_call_engineer",
+        "question": "3:10 a.m. UTC on 1 March 2026",
+    }).json()
+    assert r2["outcome"] == "ANSWERED" and "not authorized" in json.dumps(r2).lower()
+    assert _cites(r2) == ["APR-INC104-ROLLBACK-REV@v1#revocation"]

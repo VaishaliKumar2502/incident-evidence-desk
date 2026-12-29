@@ -313,10 +313,10 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
     pending_question = raw_pending_question if clarification_reply else None
     pending_missing = raw_pending_missing if clarification_reply else None
     latest_requested = bool(pending_question and pending_missing in {"event_time", "action_time"} and is_latest_accept(body.question))
-    unknown_reply = bool(not latest_requested and pending_question and pending_missing and (
+    unknown_reply = bool(not latest_requested and pending_question and pending_missing in {"event_time", "action_time"} and (
         is_unknown_reply(body.question)
         or is_repeat_without_time(body.question, pending_question, pending_missing)
-        or (pending_missing in {"event_time", "action_time"} and is_latest_decline(body.question))
+        or is_latest_decline(body.question)
     ))
 
     if unknown_reply:
@@ -333,7 +333,14 @@ def ask(body: AskBody, request: Request) -> JSONResponse:
                 "approval state in the published registry, or provide the UTC action time if you need the state at a specific moment."
             )
         else:
-            message = "No problem. Please provide the missing detail, or start a new question."
+            missing_name = {
+                "incident_id": "the incident ID",
+                "service_id": "the affected service",
+            }.get(pending_missing, "one more detail")
+            message = (
+                f"No problem. If you don't know {missing_name}, tell me what you do know "
+                f"(for example the affected service, approximate UTC time, or an alert/symptom you saw) and I'll help you narrow it down."
+            )
         payload = {
             "outcome": "CLARIFICATION_NEEDED",
             "complete": False,

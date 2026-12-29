@@ -82,6 +82,55 @@ class RevisionUnavailableError(RuntimeError):
     pass
 
 
+def _missing_incident_message(*, service_id: str | None = None, action: str = "rollback", candidates: list[dict[str, str]] | None = None) -> str:
+    action_label = (action or "rollback").replace("_", " ")
+    svc = (service_id or "").strip().lower()
+    candidates = candidates or []
+    unique = []
+    seen: set[str] = set()
+    for c in candidates:
+        iid = str(c.get("incident_id") or "").upper()
+        if iid and iid not in seen:
+            seen.add(iid)
+            unique.append(c)
+    if len(unique) == 1:
+        only = unique[0]
+        iid = str(only.get("incident_id") or "").upper()
+        if svc:
+            return (
+                f"I can help check {action_label} authorization for {svc}, but I still need to confirm the incident. "
+                f"The accessible published evidence includes one matching {action_label} approval record for {iid}. "
+                f"If you mean {iid}, please reply with that incident ID so I can check the approval evidence."
+            )
+        return (
+            f"I can help check {action_label} authorization, but I still need to confirm the incident. "
+            f"The accessible published evidence includes one matching {action_label} approval record for {iid}. "
+            f"If you mean {iid}, please reply with that incident ID and the affected service so I can check the approval evidence."
+        )
+    if len(unique) > 1:
+        ids = ", ".join(str(c.get("incident_id") or "").upper() for c in unique[:4])
+        if svc:
+            return (
+                f"I can help check {action_label} authorization for {svc}, but I still need the incident ID. "
+                f"The accessible published evidence includes more than one matching incident ({ids}). "
+                f"Which incident ID should I check?"
+            )
+        return (
+            f"I can help check {action_label} authorization, but I still need the incident ID. "
+            f"The accessible published evidence includes more than one matching incident ({ids}). "
+            f"Which incident ID and service should I check?"
+        )
+    if svc:
+        return (
+            f"I can help check {action_label} authorization for {svc}, but I still need the incident ID. "
+            f"If you don't know it, what approximate UTC time did the issue start, or what alert or symptom did you see?"
+        )
+    return (
+        f"I can help check {action_label} authorization, but I still need the incident ID. "
+        f"If you don't know it, what service is affected?"
+    )
+
+
 @dataclass(frozen=True)
 class DBTask:
     name: str
@@ -461,7 +510,29 @@ def _interpret_db_question(req: AskRequest) -> list[DBTask]:
     return tasks
 
 
-def _needs_db_clarification(req: AskRequest, task: DBTask) -> Claim | None:
+def _candidate_incidents_for_approval(req: AskRequest, records: list[EvidenceRecord], *, action: str) -> list[dict[str, str]]:
+    candidates: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for rec in records:
+        if rec.source_kind not in {"approval_grant", "approval_revocation"}:
+            continue
+        if req.service_id and rec.service_id not in {None, req.service_id}:
+            continue
+        decision = db_access_decision(req.demo_persona, rec)
+        if not decision.can_read:
+            continue
+        for row in rec.metadata.get("rows", []):
+            if row.get("action") != action:
+                continue
+            iid = str(row.get("incident_id") or "").upper()
+            if not iid or iid in seen:
+                continue
+            seen.add(iid)
+            candidates.append({"incident_id": iid, "service_id": str(row.get("service_id") or rec.service_id or "")})
+    return candidates
+
+
+def _needs_db_clarification(req: AskRequest, task: DBTask, *, records: list[EvidenceRecord] | None = None) -> Claim | None:
     q = (req.question or "").lower()
     if task.name in {"ownership", "alerts"}:
         if not req.service_id:
@@ -485,7 +556,9 @@ def _needs_db_clarification(req: AskRequest, task: DBTask) -> Claim | None:
             return Claim(task.name, Outcome.CLARIFICATION_NEEDED, f"event_time is invalid or missing timezone: {e}", [], {}, {"missing": "valid_event_time"})
     if task.name == "approval":
         if not req.incident_id:
-            return Claim("approval_status", Outcome.CLARIFICATION_NEEDED, "Which incident ID should I check approval for?", [], {}, {"missing": "incident_id"})
+            action = (task.params.get("action") or req.action or "rollback").lower().strip()
+            candidates = _candidate_incidents_for_approval(req, records or [], action=action)
+            return Claim("approval_status", Outcome.CLARIFICATION_NEEDED, _missing_incident_message(service_id=req.service_id, action=action, candidates=candidates), [], {}, {"missing": "incident_id"})
         if not (req.action_time or req.event_time):
             return Claim(
                 "approval_status",
@@ -1119,7 +1192,10 @@ def _simple_claim(task: DBTask, req: AskRequest) -> list[Claim]:
     if task.name == "unsupported_why":
         text = "Root-cause/why questions are not supported as causal assertions. I can provide cited ownership, alert, runbook, dependency, or approval evidence."
         return [Claim("root_cause", Outcome.UNSUPPORTED_REQUEST, text, [], {}, {"note": "no_cause_inference"}, display_text=text)]
-    text = "I can help with cited incident evidence. Try asking who owned checkout at a specific UTC time, or what the checkout timeout runbook recommends."
+    text = (
+        "I can help with cited incident evidence. You can ask who owned checkout at a specific UTC time or what the checkout timeout runbook recommends. "
+        "If you're unsure how to phrase your question, tell me what you're investigating and I'll help narrow it down."
+    )
     return [Claim("unsupported_request", Outcome.UNSUPPORTED_REQUEST, text, [], {}, {}, display_text=text)]
 
 
@@ -1147,7 +1223,7 @@ def handle_db_request(req: AskRequest, *, conn: Connection, revision_id: int | N
             clarification = Claim("approval_status", Outcome.CLARIFICATION_NEEDED,
                                   "At what time should I check the rollback approval?", [], {}, {"missing": "action_time"})
         else:
-            clarification = _needs_db_clarification(req, task)
+            clarification = _needs_db_clarification(req, task, records=records)
         if clarification is not None:
             unresolved_key = (clarification.text, clarification.basis.get("missing"), clarification.status.value)
             if unresolved_key not in seen_unresolved:
@@ -1225,6 +1301,8 @@ def handle_db_request(req: AskRequest, *, conn: Connection, revision_id: int | N
             safe_next = "Provide the missing context (service/incident/time/action) so the assistant can use the right evidence."
     if any(c.claim_type == "current_contact" and c.status != Outcome.ANSWERED for c in claims):
         safe_next = "Use only cited evidence and treat missing contact/dependency/approval parts as unresolved; do not guess."
+    if outcome == Outcome.UNSUPPORTED_REQUEST and not unresolved and claims and all(c.claim_type == "unsupported_request" for c in claims):
+        safe_next = claims[0].text
 
     complete = len(unresolved) == 0 and len(claims) > 0 and all(c.status == Outcome.ANSWERED for c in claims)
     _trace("build", "ok", outcome=outcome.value, claim_count=len(claims), unresolved_count=len(unresolved))

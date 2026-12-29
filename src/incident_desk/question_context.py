@@ -181,7 +181,21 @@ def is_clarification_reply(question: str, pending_question: str | None, pending_
         return len(services) == 1 and not QUESTION_INTENT.search(text)
     if pending_missing == "incident_id":
         incidents = {m.group().upper() for m in INCIDENT.finditer(text)}
-        return len(incidents) == 1 and not QUESTION_INTENT.search(text)
+        if len(incidents) == 1 and not QUESTION_INTENT.search(text):
+            return True
+        # Unknown replies or partial hints (service/time/symptom) without a new incident question
+        # should continue the pending incident clarification.
+        if incidents:
+            return False
+        if is_unknown_reply(text):
+            return True
+        has_service = any(re.search(r"\b" + name + r"\b", text, re.I) for name in SERVICES)
+        has_time = bool(_times(text))
+        has_hint = has_service or has_time or bool(re.search(r"\b(alert|alarm|error|timeout|latency|failure|symptom|started|around)\b", text, re.I))
+        if has_hint and not QUESTION_INTENT.search(text):
+            return True
+        # Short non-question replies are likely attempts to answer the clarification.
+        return len(text.split()) <= 8 and "?" not in text
     return False
 
 
@@ -210,6 +224,11 @@ def infer_context(question: str, prior: dict[str, str] | None = None, *,
         reply_incidents = {m.group().upper() for m in INCIDENT.finditer(question)}
         if len(reply_incidents) == 1:
             context["incident_id"] = next(iter(reply_incidents))
+        else:
+            # Keep the pending incident question but allow service hints to refine follow-up.
+            reply_services = {name for name in SERVICES if re.search(r"\b" + name + r"\b", question, re.I)}
+            if len(reply_services) == 1:
+                context["service_id"] = next(iter(reply_services))
 
     times = _times(active)
     followup_times = _times(question) if pending_question else []

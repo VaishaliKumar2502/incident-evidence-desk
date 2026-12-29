@@ -189,19 +189,25 @@ def list_conversations(conn: Connection, token_hash: str, persona: str | None = 
         params.append(persona)
     sql += " ORDER BY c.updated_at_utc DESC, last_message_id DESC NULLS LAST, c.conversation_id DESC LIMIT 30"
     rows = conn.execute(sql, params).fetchall()
-    return [
-        {
-            "conversation_id": str(r["conversation_id"]),
-            "persona": r["persona"],
-            "first_question": r["first_question"] or "Saved conversation",
-            "preview": (r["latest_content"] or "")[:160],
-            "message_count": int(r["message_count"]),
-            "pending_missing": r["pending_missing"],
-            "created_at": r["created_at_utc"].isoformat() if r.get("created_at_utc") else None,
-            "updated_at": r["updated_at_utc"].isoformat() if r.get("updated_at_utc") else None,
-        }
-        for r in rows
-    ]
+    out = []
+    for r in rows:
+        raw_title = (r["first_question"] or "Saved conversation").strip() or "Saved conversation"
+        title = " ".join(raw_title.split())
+        if len(title) > 80:
+            title = title[:77].rstrip() + "..."
+        out.append(
+            {
+                "conversation_id": str(r["conversation_id"]),
+                "persona": r["persona"],
+                "first_question": title,
+                "preview": (r["latest_content"] or "")[:160],
+                "message_count": int(r["message_count"]),
+                "pending_missing": r["pending_missing"],
+                "created_at": r["created_at_utc"].isoformat() if r.get("created_at_utc") else None,
+                "updated_at": r["updated_at_utc"].isoformat() if r.get("updated_at_utc") else None,
+            }
+        )
+    return out
 
 
 def append_turn(
